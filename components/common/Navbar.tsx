@@ -81,7 +81,7 @@ const Navbar = () => {
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-                className="fixed inset-0 z-50 bg-linear-to-b from-[#f7ecdf] via-[#f2e0d6] to-[#e6cdc8]"
+                className="fixed inset-0 z-50 bg-[#bfd0d3]"
               >
                 <FavelaScene />
                 <div

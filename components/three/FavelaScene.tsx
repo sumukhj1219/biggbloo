@@ -4,8 +4,15 @@ import { Suspense, useEffect, useMemo, useRef, useState, type RefObject } from "
 import * as THREE from "three";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { Text, useGLTF } from "@react-three/drei";
+import { SketchSkyBackdrop, SketchSkyClouds } from "@/components/ui/SketchSky";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { animate, type AnimationPlaybackControls } from "motion/react";
+import {
+  animate,
+  motion,
+  useScroll,
+  useTransform,
+  type AnimationPlaybackControls,
+} from "motion/react";
 
 const FAVELA_URL = "/models/favella.glb";
 /** The topmost building, framed on open; everything below is revealed by scrolling. */
@@ -203,7 +210,163 @@ const SILVER_MATERIAL = new THREE.MeshStandardMaterial({
 });
 const isArrow = (name: string) => name.startsWith("Left-btn") || name.startsWith("Right-btn");
 
+/**
+ * Stylised stone paving on the ground's top face: chunky rounded slabs in a running bond (every
+ * other row shifted half a slab), each slightly different in size and tone, with a bevelled rim —
+ * lit on one side, shadowed on the other — so they read as raised stones set in dark grout.
+ * Drawn in the object's own XZ plane, so no UVs are needed.
+ */
+const TILES = {
+  /** Slab size in world units. */
+  size: 0.34,
+  /** Grout width as a fraction of a slab. */
+  grout: 0.02,
+  /** Share of slabs that are rough: wobblier outline and a chipped corner (0–1). */
+  rough: 0.35,
+  /** Corner rounding as a fraction of a slab. */
+  corner: 0.14,
+  /** Width of the bevelled rim as a fraction of a slab. */
+  bevel: 0.12,
+  /** Warm cement-grey slabs on a creamy base, to sit with the cream/rose background. */
+  color: "#bdb8ae",
+  groutColor: "#efe3cf",
+  crackColor: "#77726a",
+  /** Share of slabs that are cracked (0–1). */
+  cracked: 0.3,
+  /** How much each slab's tone varies (0 = all identical). */
+  variation: 0.18,
+};
+const tiled = (material: THREE.MeshLambertMaterial) => {
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vTilePos;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvTilePos = position;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        /* glsl */ `#include <common>
+        varying vec3 vTilePos;
+        float tileHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float tileNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(tileHash(i), tileHash(i + vec2(1.0, 0.0)), u.x),
+            mix(tileHash(i + vec2(0.0, 1.0)), tileHash(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }
+        // Signed distance to a rounded rectangle: negative inside the slab.
+        float slabSdf(vec2 p, vec2 halfSize, float r) {
+          vec2 q = abs(p) - halfSize + r;
+          return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+        }
+        // The slab's actual outline: the rectangle with a bumpy edge and, for rough slabs, a
+        // bite taken out of one corner.
+        float slabShape(vec2 p, vec2 halfSize, float r, float seed, float wobble, float chip) {
+          float d = slabSdf(p, halfSize, r);
+          d += (tileNoise(p * 7.0 + seed * 37.0) - 0.5) * wobble;
+          if (chip > 0.0) {
+            float k = floor(fract(seed * 13.7) * 4.0);
+            vec2 corner = halfSize * vec2(k < 2.0 ? 1.0 : -1.0, mod(k, 2.0) < 1.0 ? 1.0 : -1.0);
+            d = max(d, chip - length(p - corner));
+          }
+          return d;
+        }`,
+      )
+      .replace(
+        "#include <color_fragment>",
+        /* glsl */ `#include <color_fragment>
+        {
+          vec2 p = vTilePos.xz / ${TILES.size.toFixed(3)};
+          // Running bond: shift alternate rows by half a slab.
+          p.x += mod(floor(p.y), 2.0) * 0.5;
+          vec2 cell = floor(p);
+          vec2 f = fract(p) - 0.5;
+          float h = tileHash(cell);
+          float h2 = tileHash(cell + 17.0);
+
+          // Every slab differs: size, offset, a few degrees of tilt and corner rounding. Rough ones
+          // also get a wobblier outline and a chipped corner.
+          float rough = step(tileHash(cell + 73.0), ${TILES.rough.toFixed(3)});
+          float wobble = mix(0.015, 0.08, rough);
+          float tilt = (h2 - 0.5) * 0.08;
+          // Shrink by what the tilt and wobble can add, so no slab pokes past its cell and gets
+          // sliced off by the neighbouring one.
+          float safety = abs(tilt) * 0.5 + wobble * 0.5;
+          vec2 halfSize = vec2(0.5 - ${(TILES.grout / 2).toFixed(3)} - safety) - vec2(h, h2) * 0.02;
+          vec2 sp = f - (vec2(h2, h) - 0.5) * 0.03;
+          sp = mat2(cos(tilt), -sin(tilt), sin(tilt), cos(tilt)) * sp;
+          float r = ${TILES.corner.toFixed(3)} * mix(0.5, 1.7, h);
+          float chip = rough * mix(0.12, 0.22, h2);
+          float d = slabShape(sp, halfSize, r, h, wobble, chip);
+
+          // Edge normal from the outline's gradient, for the bevel lighting.
+          float e = 0.01;
+          vec2 n = normalize(vec2(
+            slabShape(sp + vec2(e, 0.0), halfSize, r, h, wobble, chip)
+              - slabShape(sp - vec2(e, 0.0), halfSize, r, h, wobble, chip),
+            slabShape(sp + vec2(0.0, e), halfSize, r, h, wobble, chip)
+              - slabShape(sp - vec2(0.0, e), halfSize, r, h, wobble, chip)
+          ) + 1e-5);
+          float rim = smoothstep(-${TILES.bevel.toFixed(3)}, 0.0, d);
+          float lit = dot(n, normalize(vec2(-0.7, -0.7)));
+          float shade = 1.0 + rim * lit * 0.45 - rim * 0.08;
+
+          // Per-slab tone and a soft mottled stone surface.
+          shade *= 1.0 + (h - 0.5) * ${(TILES.variation * 2).toFixed(3)};
+          shade *= mix(0.9, 1.06, tileNoise(p * 6.0 + h * 10.0));
+
+          float inside = 1.0 - smoothstep(-0.01, 0.015, d);
+          vec3 stone = ${toGlsl(TILES.color)} * shade;
+
+          // Cracks on some slabs: a jagged line through the slab at a random angle, plus a
+          // shorter branch off it, both fading out before they reach the rim.
+          float h3 = tileHash(cell + 41.0);
+          if (h3 < ${TILES.cracked.toFixed(3)}) {
+            float a = h * 6.2832;
+            vec2 dir = vec2(cos(a), sin(a));
+            vec2 nrm = vec2(-dir.y, dir.x);
+            vec2 o = (vec2(h2, h3) - 0.5) * 0.3;
+            float along = dot(sp - o, dir);
+            float jag = (tileNoise(vec2(along * 14.0, h * 50.0)) - 0.5) * 0.07;
+            float line1 = abs(dot(sp - o, nrm) + jag);
+
+            vec2 bdir = normalize(dir + nrm * (h2 > 0.5 ? 1.2 : -1.2));
+            vec2 bn = vec2(-bdir.y, bdir.x);
+            float balong = dot(sp - o, bdir);
+            float bjag = (tileNoise(vec2(balong * 16.0, h2 * 50.0)) - 0.5) * 0.06;
+            float line2 = abs(dot(sp - o, bn) + bjag) + step(balong, 0.0) + step(0.22, balong);
+
+            float crack = 1.0 - smoothstep(0.006, 0.016, min(line1, line2));
+            crack *= 1.0 - smoothstep(-0.1, -0.03, d);
+            stone = mix(stone, ${toGlsl(TILES.crackColor)}, crack);
+          }
+
+          // The base darkens slightly right against each slab, like a contact shadow.
+          vec3 grout = ${toGlsl(TILES.groutColor)} * mix(0.85, 1.0, smoothstep(0.0, 0.05, d));
+          diffuseColor.rgb = mix(grout, stone, inside);
+        }`,
+      );
+  };
+  material.customProgramCacheKey = () => "favela-tiles";
+  return material;
+};
+const TILE_MATERIAL = tiled(
+  new THREE.MeshLambertMaterial({
+    color: "#ffffff",
+    side: THREE.DoubleSide,
+    // Sits flush on the ground block; pull it forward in depth so it never flickers against it.
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  }),
+);
+const GROUND_TOP = THREE.PropertyBinding.sanitizeNodeName("GroundTop");
+
 const materialFor = (name: string) => {
+  if (name === GROUND_TOP) return TILE_MATERIAL;
   if (isArrow(name)) return SILVER_MATERIAL;
   if (name.startsWith("Button") || name === NAME_FRAME) return BUTTON_MATERIAL;
   if (name.startsWith("Cube")) return HOUSE_MATERIAL;
@@ -623,6 +786,8 @@ const Grain = () => (
 
 const FavelaScene = () => {
   const scroller = useRef<HTMLDivElement>(null);
+  const { scrollYProgress } = useScroll({ container: scroller });
+  const cloudsY = useTransform(scrollYProgress, [0, 1], ["0%", "-50%"]);
   const progress = useRef(0);
   // Scroll length, in viewport heights, so one scrolled pixel pans the camera by one on-screen pixel.
   const [pages, setPages] = useState(1);
@@ -647,7 +812,15 @@ const FavelaScene = () => {
       className="absolute inset-0 overflow-y-auto overscroll-contain"
     >
       <div className="relative" style={{ height: `${pages * 100}dvh` }}>
-        <div className="sticky top-0 h-dvh w-full">
+        <div className="sticky top-0 h-dvh w-full overflow-hidden">
+          {/* Sky lives in here, behind the transparent canvas, so the grain on top blends with it
+              exactly as it does with the model (the sticky box is its own blending group). */}
+          <SketchSkyBackdrop className="absolute inset-0 h-full w-full" />
+          {/* Clouds drift up one screen over the whole scroll — slower than the tower, so they
+              read as further away. */}
+          <motion.div className="absolute inset-x-0 top-0 h-[200%]" style={{ y: cloudsY }}>
+            <SketchSkyClouds className="h-full w-full" />
+          </motion.div>
           {/* Mid quality: native resolution (capped on retina), antialiasing and soft shadows. */}
           <Canvas
             shadows
