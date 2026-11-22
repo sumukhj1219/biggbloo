@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
 import Link from "next/link";
@@ -8,13 +8,11 @@ import { usePathname } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
 import { cn } from "@/lib/utils";
 import { amatic } from "@/lib/fonts";
-import { isMuted, setMuted } from "@/lib/sounds";
 import SelectFrame from "@/components/ui/SelectFrame";
-import DitherBackground from "@/components/ui/DitherBackground";
 
 const MotionLink = motion.create(Link);
 
-const RockScene = dynamic(() => import("@/components/three/RockScene"), { ssr: false });
+const FavelaScene = dynamic(() => import("@/components/three/FavelaScene"), { ssr: false });
 
 const links = [
   { label: "Home", href: "/" },
@@ -25,20 +23,10 @@ const links = [
 const Navbar = () => {
   const pathname = usePathname();
   const [magic, setMagic] = useState(false);
-  const [closing, setClosing] = useState(false);
-  const [muted, setMutedState] = useState(isMuted);
-  const toggleSound = () => {
-    setMuted(!muted);
-    setMutedState(!muted);
-  };
-  const finishClose = useCallback(() => {
-    setClosing(false);
-    setMagic(false);
-  }, []);
 
   useEffect(() => {
     if (!magic) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setClosing(true);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setMagic(false);
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [magic]);
@@ -93,10 +81,9 @@ const Navbar = () => {
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-                className="fixed inset-0 z-50 bg-linear-to-b from-sky-300 via-sky-100 to-white"
+                className="fixed inset-0 z-50 bg-linear-to-b from-[#f7ecdf] via-[#f2e0d6] to-[#e6cdc8]"
               >
-                <DitherBackground className="absolute inset-0 h-full w-full" />
-                <RockScene closing={closing} onClosed={finishClose} />
+                <FavelaScene />
                 <div
                   className={cn(
                     amatic.className,
@@ -105,24 +92,11 @@ const Navbar = () => {
                 >
                   <button
                     type="button"
-                    onClick={() => setClosing(true)}
-                    disabled={closing}
+                    onClick={() => setMagic(false)}
                     aria-label="Close 3D view"
                     className="press pointer-events-auto cursor-pointer px-2 py-1 text-muted-foreground hover:text-foreground"
                   >
                     Close
-                  </button>
-                  <button
-                    type="button"
-                    onClick={toggleSound}
-                    aria-pressed={!muted}
-                    aria-label={muted ? "Turn sound on" : "Turn sound off"}
-                    className={cn(
-                      "press pointer-events-auto cursor-pointer px-2 py-1 text-muted-foreground hover:text-foreground",
-                      muted && "line-through decoration-2",
-                    )}
-                  >
-                    Sound
                   </button>
                 </div>
               </motion.div>
