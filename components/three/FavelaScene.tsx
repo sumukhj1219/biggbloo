@@ -1,18 +1,16 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import * as THREE from "three";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { Text, useGLTF } from "@react-three/drei";
-import { SketchSkyBackdrop, SketchSkyClouds } from "@/components/ui/SketchSky";
+import { SketchSkyBackdrop } from "@/components/ui/SketchSky";
+import SkyClouds from "@/components/three/SkyClouds";
+import { createChariotWheel } from "@/components/three/chariotWheel";
+import { createBullHorn } from "@/components/three/bullHorn";
+import { indianPillarGeometry } from "@/components/three/indianPillar";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import {
-  animate,
-  motion,
-  useScroll,
-  useTransform,
-  type AnimationPlaybackControls,
-} from "motion/react";
+import { animate, type AnimationPlaybackControls } from "motion/react";
 
 const FAVELA_URL = "/models/favella.glb";
 /** The topmost building, framed on open; everything below is revealed by scrolling. */
@@ -35,12 +33,17 @@ const MODEL_YAW = -Math.PI / 4;
 const SCREEN_X = 0.7;
 /** Share of the screen width the top building takes up on landscape screens (portrait fits it edge to edge). */
 const SCREEN_SHARE = 0.25;
+/** Extra camera zoom on top of the fitted framing (1 = fitted, 1.2 = 20% closer). */
+const ZOOM = 1.2;
 
-/** Colour of every light in the scene. */
-const LIGHT_COLOR = "#d6d5d0";
-/** Brownish ambient: warm tan from above, deeper brown bounce from below. */
-const HEMI_SKY = "#d8c3a5";
-const HEMI_GROUND = "#8a6a4c";
+/**
+ * Evening light, picking up the red-orange sky: a warm peach key light, an orange rim from the
+ * low sun behind, and an orange ambient from above with a deep brown bounce from below.
+ */
+const LIGHT_COLOR = "#ffd6b0";
+const RIM_COLOR = "#ff9a5c";
+const HEMI_SKY = "#f0a070";
+const HEMI_GROUND = "#8a5a3c";
 
 /** Rendered pixels per CSS pixel: native resolution, capped at 1.5× on high-density screens. */
 const RENDER_SCALE: [min: number, max: number] = [1, 1.5];
@@ -123,6 +126,91 @@ const woody = (material: THREE.MeshLambertMaterial, grain: WoodGrain, key: strin
 };
 const ROOF_MATERIAL = woody(lambert(WOOD_COLOR), WOOD_GRAIN, "favela-wood-roof");
 const PLANK_MATERIAL = woody(lambert(WOOD_COLOR), PLANK_GRAIN, "favela-wood-plank");
+/** Light wood for the interests drum's frames, against the darker rotor and rods. */
+const LIGHT_WOOD_MATERIAL = woody(lambert("#c9a273"), WOOD_GRAIN, "favela-wood-light");
+/**
+ * The Blender "Wheel" discs are placeholders: each is swapped for a modelled chariot wheel of the
+ * same size, position and turn. Golden-brown wood, grained like the roofs, with darker wooden bands and brass fittings.
+ */
+const WHEEL = "Wheel";
+const WHEEL_COLOR = "#b07c3a";
+const WHEEL_MATERIALS = {
+  wood: woody(lambert(WHEEL_COLOR), WOOD_GRAIN, "favela-wood-wheel"),
+  // Tyre and hub collars in the darker roof wood: frames the golden rim and ties in with the roofs.
+  band: ROOF_MATERIAL,
+  brass: lambert("#c9a14a"),
+};
+/**
+ * Replace the top placeholder wheel ("Wheel") with a chariot wheel, matching its radius (axle along
+ * local Y). Any other "Wheel…" discs are dropped, not rendered.
+ */
+const placeChariotWheels = (root: THREE.Object3D) => {
+  const placeholders: THREE.Mesh[] = [];
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Mesh && obj.name.startsWith(WHEEL)) placeholders.push(obj);
+  });
+  for (const disc of placeholders) {
+    if (disc.name !== WHEEL) {
+      disc.removeFromParent();
+      continue;
+    }
+    disc.geometry.computeBoundingBox();
+    const size = disc.geometry.boundingBox!.getSize(new THREE.Vector3());
+    const wheel = createChariotWheel(WHEEL_MATERIALS);
+    wheel.name = disc.name;
+    wheel.position.copy(disc.position);
+    wheel.quaternion.copy(disc.quaternion);
+    wheel.scale.copy(disc.scale).multiplyScalar(Math.max(size.x, size.z) / 2);
+    disc.parent?.add(wheel);
+    disc.removeFromParent();
+  }
+};
+
+/**
+ * Big decorated bull horns bursting out of the ground block, one from each of its four corners,
+ * sweeping outwards along the diagonal and up: house-white with gold tip caps and bands. Their roots sit inside the block, so they seem to grow out of it.
+ */
+const GROUND = "Ground";
+/** Horn roots: how far below the block's top, and how far in from each corner (per axis); the
+ * corners are rounded, so the roots start well inside them. */
+const HORN_DEPTH = 0.35;
+const HORN_INSET = 0.45;
+const HORN_SCALE = 1;
+const addBullHorns = (root: THREE.Object3D) => {
+  const ground = byName(root, GROUND);
+  if (!(ground instanceof THREE.Mesh)) return;
+  ground.geometry.computeBoundingBox();
+  const box = ground.geometry.boundingBox!;
+  // The block's top face is at local y = 0 and its sides lean in below that.
+  const y = ground.position.y - HORN_DEPTH;
+  for (const sx of [-1, 1])
+    for (const sz of [-1, 1]) {
+      const x = (sx > 0 ? box.max.x : box.min.x) - sx * HORN_INSET;
+      const z = (sz > 0 ? box.max.z : box.min.z) - sz * HORN_INSET;
+      // Body in the houses' white with dirt (double-sided), fittings in gold.
+      const horn = createBullHorn({ body: HOUSE_MATERIAL, gold: GOLD_MATERIAL });
+      horn.name = "Bull-horn";
+      horn.position.set(ground.position.x + x, y, ground.position.z + z);
+      // The horn grows along its local +X; turn that onto the outward diagonal (sx, sz).
+      horn.rotation.y = Math.atan2(-sz, sx);
+      horn.scale.setScalar(HORN_SCALE);
+      root.add(horn);
+    }
+};
+
+/**
+ * The Blender "Cylinder" legs ("Cylinder", "Cylinder.001", …) are swapped for carved Indian
+ * temple pillars of the same radius and height, white like the houses with green moss.
+ */
+const PILLAR = "Cylinder";
+const carvePillars = (root: THREE.Object3D) => {
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh) || !obj.name.startsWith(PILLAR)) return;
+    obj.geometry.computeBoundingBox();
+    obj.geometry = indianPillarGeometry(obj.geometry.boundingBox!);
+    obj.material = PILLAR_MATERIAL;
+  });
+};
 
 /**
  * Patchy dirt on the white houses: blotches of WOOD_COLOR in some places and clean wall in
@@ -137,23 +225,56 @@ const DIRT = {
   /** How far a patch tints towards the wood colour at its densest (0–1). */
   strength: 0.6,
 };
+/** Faint, soft orange stains, larger than the dirt and laid under it. */
+const ORANGE_STAIN = {
+  color: "#e89a62",
+  /** Stains per unit — lower means bigger, fewer patches. */
+  scale: 2.2,
+  /** Share of the surface left unstained. */
+  threshold: 0.6,
+  /** How far a stain tints towards orange at its densest (0–1): kept light. */
+  strength: 0.35,
+};
+/**
+ * Green moss on the pillars: speckled patches, heavier on ledges and tops that face the sky, laid
+ * over the dirt.
+ */
+const MOSS = {
+  dark: "#4f6b2a",
+  light: "#86a24a",
+  /** Patches per unit. */
+  scale: 6,
+  /** Share of the surface left bare on vertical faces; upward faces drop this by `ledge`. */
+  threshold: 0.58,
+  ledge: 0.25,
+  /** How far a patch tints towards green at its densest (0–1). */
+  strength: 0.85,
+};
 const toGlsl = (hex: string) => {
   const c = new THREE.Color(hex);
   return `vec3(${c.r.toFixed(4)}, ${c.g.toFixed(4)}, ${c.b.toFixed(4)})`;
 };
-const dirty = (material: THREE.MeshLambertMaterial) => {
+const MOSS_GLSL = /* glsl */ `
+          float up = clamp(normalize(vDirtNormal).y, 0.0, 1.0);
+          float mt = ${MOSS.threshold.toFixed(2)} - up * ${MOSS.ledge.toFixed(2)};
+          float moss = smoothstep(mt, mt + 0.12, dirtFbm(vDirtPos * ${MOSS.scale.toFixed(2)} + 41.7));
+          float clump = dirtNoise(vDirtPos * 30.0);
+          vec3 green = mix(${toGlsl(MOSS.dark)}, ${toGlsl(MOSS.light)}, clump);
+          diffuseColor.rgb = mix(diffuseColor.rgb, green, moss * mix(0.55, 1.0, clump) * ${MOSS.strength.toFixed(2)});`;
+const dirty = (material: THREE.MeshLambertMaterial, { mossy = false } = {}) => {
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vDirtPos;")
+      .replace("#include <common>", "#include <common>\nvarying vec3 vDirtPos;\nvarying vec3 vDirtNormal;")
       .replace(
         "#include <begin_vertex>",
-        "#include <begin_vertex>\nvDirtPos = (modelMatrix * vec4(transformed, 1.0)).xyz;",
+        "#include <begin_vertex>\nvDirtPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvDirtNormal = normalize(mat3(modelMatrix) * objectNormal);",
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
         /* glsl */ `#include <common>
         varying vec3 vDirtPos;
+        varying vec3 vDirtNormal;
         float dirtHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
         float dirtNoise(vec3 p) {
           vec3 i = floor(p);
@@ -181,18 +302,26 @@ const dirty = (material: THREE.MeshLambertMaterial) => {
         "#include <color_fragment>",
         /* glsl */ `#include <color_fragment>
         {
+          // Orange stains first, so the brown dirt can sit on top of them.
+          float st = ${ORANGE_STAIN.threshold.toFixed(2)};
+          float stain = smoothstep(st, st + 0.2, dirtFbm(vDirtPos * ${ORANGE_STAIN.scale.toFixed(2)} + 17.3));
+          diffuseColor.rgb = mix(diffuseColor.rgb, ${toGlsl(ORANGE_STAIN.color)}, stain * ${ORANGE_STAIN.strength.toFixed(2)});
+
           float t = ${DIRT.threshold.toFixed(2)};
           float patchy = smoothstep(t, t + 0.14, dirtFbm(vDirtPos * ${DIRT.scale.toFixed(2)}));
           float speck = dirtNoise(vDirtPos * 22.0);
           float amount = patchy * mix(0.45, 1.0, speck) * ${DIRT.strength.toFixed(2)};
           diffuseColor.rgb = mix(diffuseColor.rgb, ${toGlsl(WOOD_COLOR)}, amount);
+          ${mossy ? MOSS_GLSL : ""}
         }`,
       );
   };
-  material.customProgramCacheKey = () => "favela-dirt";
+  material.customProgramCacheKey = () => (mossy ? "favela-dirt-moss" : "favela-dirt");
   return material;
 };
 const HOUSE_MATERIAL = dirty(lambert("#ffffff"));
+/** Carved pillars match the houses (white with dirt), plus green moss. */
+const PILLAR_MATERIAL = dirty(lambert("#ffffff"), { mossy: true });
 
 /** Button bases and the project-name frame are wood like the planks. */
 const BUTTON_MATERIAL = woody(lambert(WOOD_COLOR), PLANK_GRAIN, "favela-wood-button");
@@ -207,6 +336,14 @@ const SILVER_MATERIAL = new THREE.MeshStandardMaterial({
   metalness: 1,
   roughness: 0.28,
   envMapIntensity: 1.2,
+});
+/** Polished gold for the horn caps and bands; shares the silver's reflection map. */
+const GOLD_MATERIAL = new THREE.MeshStandardMaterial({
+  color: "#e0b04a",
+  metalness: 1,
+  roughness: 0.3,
+  envMapIntensity: 1.3,
+  side: THREE.DoubleSide,
 });
 const isArrow = (name: string) => name.startsWith("Left-btn") || name.startsWith("Right-btn");
 
@@ -227,10 +364,10 @@ const TILES = {
   corner: 0.14,
   /** Width of the bevelled rim as a fraction of a slab. */
   bevel: 0.12,
-  /** Warm cement-grey slabs on a creamy base, to sit with the cream/rose background. */
-  color: "#bdb8ae",
-  groutColor: "#efe3cf",
-  crackColor: "#77726a",
+  /** Warm sandstone slabs in light sand grout, with brown cracks, to sit with the red-orange evening. */
+  color: "#c49a74",
+  groutColor: "#ead0ad",
+  crackColor: "#6e4630",
   /** Share of slabs that are cracked (0–1). */
   cracked: 0.3,
   /** How much each slab's tone varies (0 = all identical). */
@@ -366,8 +503,16 @@ const TILE_MATERIAL = tiled(
 const GROUND_TOP = THREE.PropertyBinding.sanitizeNodeName("GroundTop");
 
 const materialFor = (name: string) => {
+  if (DRUM_WOOD.has(name)) return ROOF_MATERIAL;
+  // Brass lever (like the wheel's fittings) in a dark wooden socket.
+  if (name === LEVER) return WHEEL_MATERIALS.brass;
+  if (LEVER_HANDLES.has(name)) return ROOF_MATERIAL;
+  if (name.startsWith("Frame")) return LIGHT_WOOD_MATERIAL;
+  if (name === ABOUT_BOARD) return ROOF_MATERIAL;
   if (name === GROUND_TOP) return TILE_MATERIAL;
   if (isArrow(name)) return SILVER_MATERIAL;
+  // Gopurams are wood, grained like the roofs.
+  if (name.startsWith("Gopuram")) return ROOF_MATERIAL;
   if (name.startsWith("Button") || name === NAME_FRAME) return BUTTON_MATERIAL;
   if (name.startsWith("Cube")) return HOUSE_MATERIAL;
   if (name.startsWith("Roof")) return ROOF_MATERIAL;
@@ -441,6 +586,56 @@ const setFlip = ({ origin, axis, parts }: Flipper, angle: number) => {
   }
 };
 
+/**
+ * Interests drum: four framed faces on a rotor whose axle is the rotor's local Y. Pulling the
+ * lever swings it down about its pivot (the lever's origin, axle along its local Z) and back up;
+ * at the bottom of the swing the drum turns a quarter, bringing the next face round.
+ */
+const LEVER = "Lever";
+/** Clicking the lever or its socket pulls it (the lever alone is a small target). */
+const LEVER_HANDLES = new Set([LEVER, THREE.PropertyBinding.sanitizeNodeName("Lever_Socket")]);
+const DRUM_ROTOR = "Rotor";
+const DRUM_PARTS = [
+  "Rotor",
+  "Frame",
+  "Frame.001",
+  "Frame.002",
+  "Frame.003",
+  "Screen",
+  "Support Rods.001",
+  "Support Rods.002",
+];
+/** Drum parts in the darker roof wood (the frames get light wood). Only the capital-R rods: the
+ * lower-case "Support rods" belong to the project board. */
+const DRUM_WOOD = new Set(
+  ["Rotor", "Support Rods.001", "Support Rods.002"].map((n) => THREE.PropertyBinding.sanitizeNodeName(n)),
+);
+/** How far the lever swings down from rest (radians; negative tips it down and out). */
+const LEVER_SWING = -1.45;
+/** Each pull turns the drum a quarter. */
+const DRUM_STEP = Math.PI / 2;
+
+/** A flipper turning `partNames` about `pivot`'s origin and its local `axis`. */
+const makePivot = (
+  root: THREE.Object3D,
+  partNames: string[],
+  pivotName: string,
+  axis: THREE.Vector3,
+): Flipper | null => {
+  const pivot = byName(root, pivotName);
+  const parts = partNames.map((n) => byName(root, n)).filter((o) => o !== undefined);
+  if (!pivot || parts.length === 0) return null;
+  return {
+    origin: pivot.position.clone(),
+    axis: axis.clone().applyQuaternion(pivot.quaternion).normalize(),
+    parts: parts.map((object) => ({
+      object,
+      position: object.position.clone(),
+      quaternion: object.quaternion.clone(),
+    })),
+  };
+};
+
 /** Parts making up the project board the "view" label zooms the camera onto. */
 const BOARD_PARTS = ["Project-name", "Rotating-Showcase", "Button", "Button.001"];
 const BOARD_FRAME = "Project-name";
@@ -448,6 +643,56 @@ const BOARD_FRAME = "Project-name";
 const VIEW_LABEL = { text: "view", font: "/fonts/AmaticSC-Bold.ttf", size: 0.24, gap: 0.06, color: "#2b211b" };
 /** Breathing room around the board when the camera is in front of it, in world units. */
 const BOARD_MARGIN = 0.35;
+
+/**
+ * The "About Me" board: a wooden slab split into three sections by thin dividers, one word in white
+ * on each, top to bottom. Its long side is local X (local -X points up), its face normal local ±Y,
+ * and the sections span these local X ranges in the Blender mesh.
+ */
+const ABOUT_BOARD = THREE.PropertyBinding.sanitizeNodeName("About Me");
+const ABOUT_WORDS: { text: string; size: number; from: number; to: number }[] = [
+  { text: "22", size: 0.3, from: -0.747, to: -0.364 },
+  { text: "Engineer", size: 0.22, from: -0.264, to: 0.266 },
+  { text: "Designer", size: 0.22, from: 0.366, to: 0.747 },
+];
+const ABOUT_TEXT = { font: VIEW_LABEL.font, color: "#ffffff" };
+/** Board thickness (local Y from -0.05 to 0), plus a hair so the text sits just off each face. */
+const ABOUT_FACES = { front: 0.002, back: -0.052 };
+
+type AboutLabel = { key: string; text: string; size: number; position: THREE.Vector3; quaternion: THREE.Quaternion };
+
+/** World poses for the words on both faces of the About Me board. */
+const readAboutLabels = (root: THREE.Object3D): AboutLabel[] => {
+  const board = byName(root, ABOUT_BOARD);
+  if (!board) return [];
+  // Text lies in its own XY plane facing +Z. On the front (+Y) face its right is local -Z and its
+  // up local -X; on the back (-Y) face its right is local +Z.
+  const front = new THREE.Matrix4().makeBasis(
+    new THREE.Vector3(0, 0, -1),
+    new THREE.Vector3(-1, 0, 0),
+    new THREE.Vector3(0, 1, 0),
+  );
+  const back = new THREE.Matrix4().makeBasis(
+    new THREE.Vector3(0, 0, 1),
+    new THREE.Vector3(-1, 0, 0),
+    new THREE.Vector3(0, -1, 0),
+  );
+  const labels: AboutLabel[] = [];
+  for (const [side, basis, y] of [
+    ["front", front, ABOUT_FACES.front],
+    ["back", back, ABOUT_FACES.back],
+  ] as const) {
+    for (const word of ABOUT_WORDS) {
+      const local = basis.clone().setPosition((word.from + word.to) / 2, y, 0);
+      const world = board.matrixWorld.clone().multiply(local);
+      const position = new THREE.Vector3();
+      const quaternion = new THREE.Quaternion();
+      world.decompose(position, quaternion, new THREE.Vector3());
+      labels.push({ key: `${side}-${word.text}`, text: word.text, size: word.size, position, quaternion });
+    }
+  }
+  return labels;
+};
 
 /** The board's resting pose in world space: what to look at, which way it faces, and where the label goes. */
 type Board = {
@@ -458,23 +703,47 @@ type Board = {
   label: { position: THREE.Vector3; quaternion: THREE.Quaternion };
 };
 
-const readBoard = (root: THREE.Object3D): Board | null => {
-  const frame = byName(root, BOARD_FRAME);
-  if (!frame) return null;
+/**
+ * Things the "view" labels zoom onto. `parts` are framed by the camera, `face` is a flat slab whose
+ * local Y is the face normal, and the label sits under the box of `labelUnder`.
+ */
+const FOCUS_TARGETS: { parts: string[]; face: string; labelUnder: string[] }[] = [
+  { parts: BOARD_PARTS, face: BOARD_FRAME, labelUnder: [BOARD_FRAME] },
+  // Interests drum, framed with its lever so the lever stays in shot.
+  {
+    parts: [...DRUM_PARTS, LEVER, "Lever_Socket"],
+    face: "Screen",
+    labelUnder: ["Frame", "Frame.001", "Frame.002", "Frame.003"],
+  },
+];
+
+const boxOf = (root: THREE.Object3D, names: string[]) => {
   const box = new THREE.Box3();
-  for (const name of BOARD_PARTS) {
+  for (const name of names) {
     const part = byName(root, name);
     if (part) box.expandByObject(part);
   }
-  // The frame is a flat slab; its local Y is the face normal. Point it at the default camera.
+  return box;
+};
+
+const readBoard = (
+  root: THREE.Object3D,
+  { parts, face, labelUnder }: (typeof FOCUS_TARGETS)[number],
+): Board | null => {
+  const slab = byName(root, face);
+  if (!slab) return null;
+  const box = boxOf(root, parts);
+  // The face is a flat slab; its local Y is the face normal. Point it at the default camera.
   const normal = new THREE.Vector3(0, 1, 0)
-    .applyQuaternion(frame.getWorldQuaternion(new THREE.Quaternion()))
+    .applyQuaternion(slab.getWorldQuaternion(new THREE.Quaternion()))
     .normalize();
   if (normal.dot(VIEW_DIR) < 0) normal.negate();
 
-  const frameBox = new THREE.Box3().setFromObject(frame);
-  const labelPos = frameBox.getCenter(new THREE.Vector3()).addScaledVector(normal, 0.03);
-  labelPos.y = frameBox.min.y - VIEW_LABEL.gap;
+  const under = boxOf(root, labelUnder);
+  const labelPos = under.getCenter(new THREE.Vector3());
+  // Centred just below what it sits under, a hair out of its middle towards the viewer.
+  labelPos.addScaledVector(normal, 0.03);
+  labelPos.y = under.min.y - VIEW_LABEL.gap;
   return {
     box,
     center: box.getCenter(new THREE.Vector3()),
@@ -498,6 +767,8 @@ const useFavela = () => {
       obj.castShadow = true;
       obj.receiveShadow = true;
     });
+    placeChariotWheels(root);
+    carvePillars(root);
     root.updateMatrixWorld(true);
 
     const all = new THREE.Box3().setFromObject(root);
@@ -508,10 +779,16 @@ const useFavela = () => {
       top: top ? new THREE.Box3().setFromObject(top) : all,
       markerY: marker ? marker.getWorldPosition(new THREE.Vector3()).y : -Infinity,
     };
+    // After measuring, so the horns don't change the camera framing.
+    addBullHorns(root);
+    root.updateMatrixWorld(true);
     const flippers = FLIPPERS.map((f) => makeFlipper(root, f.parts, f.pins)).filter(
       (f) => f !== null,
     );
-    return { root, bounds, flippers, board: readBoard(root) };
+    const lever = makePivot(root, [LEVER], LEVER, new THREE.Vector3(0, 0, 1));
+    const drum = makePivot(root, DRUM_PARTS, DRUM_ROTOR, new THREE.Vector3(0, 1, 0));
+    const boards = FOCUS_TARGETS.map((t) => readBoard(root, t)).filter((b) => b !== null);
+    return { root, bounds, flippers, lever, drum, boards, about: readAboutLabels(root) };
   }, [scene]);
 };
 
@@ -536,7 +813,7 @@ const frameFor = ({ all, top: topBox }: Bounds, aspect: number): Framing => {
   // the tower may spill past the edges rather than zooming out to reveal everything.
   const width = screenWidth(topBox) + MARGIN * 2;
   const share = aspect >= 1 ? SCREEN_SHARE : 1;
-  const visibleHeight = Math.max(windowTop - windowBottom, width / (aspect * share));
+  const visibleHeight = Math.max(windowTop - windowBottom, width / (aspect * share)) / ZOOM;
 
   const distance = visibleHeight / 2 / Math.tan(THREE.MathUtils.degToRad(FOV / 2));
   const half = visibleHeight / 2;
@@ -590,12 +867,17 @@ const KeyLight = ({ bounds }: { bounds: Bounds }) => {
 type FavelaProps = {
   progress: RefObject<number>;
   onFrame: (framing: Framing) => void;
+  /** Called every frame with the smoothed scroll progress, so DOM layers can move in lockstep. */
+  onSmoothProgress: (progress: number) => void;
 };
+
+/** How quickly the view catches up with the scrollbar (per second); higher = snappier. */
+const SCROLL_DAMPING = 9;
 
 const _look = new THREE.Vector3();
 
-const Favela = ({ progress, onFrame }: FavelaProps) => {
-  const { root, bounds, flippers, board } = useFavela();
+const Favela = ({ progress, onFrame, onSmoothProgress }: FavelaProps) => {
+  const { root, bounds, flippers, lever, drum, boards, about } = useFavela();
   const gl = useThree((s) => s.gl);
 
   // Reflections for the silver arrows: a small studio-like room baked once into an env map.
@@ -605,8 +887,11 @@ const Favela = ({ progress, onFrame }: FavelaProps) => {
     const env = pmrem.fromScene(room, 0.04).texture;
     SILVER_MATERIAL.envMap = env;
     SILVER_MATERIAL.needsUpdate = true;
+    GOLD_MATERIAL.envMap = env;
+    GOLD_MATERIAL.needsUpdate = true;
     return () => {
       SILVER_MATERIAL.envMap = null;
+      GOLD_MATERIAL.envMap = null;
       env.dispose();
       room.dispose();
       pmrem.dispose();
@@ -617,18 +902,60 @@ const Favela = ({ progress, onFrame }: FavelaProps) => {
   const flipTarget = useRef(0);
   const flipAnim = useRef<AnimationPlaybackControls | null>(null);
 
+  // Lever swing (0 = rest) and drum turn (animated, and where the latest pull is heading).
+  const leverAngle = useRef(0);
+  const leverAnim = useRef<AnimationPlaybackControls | null>(null);
+  const drumAngle = useRef(0);
+  const drumTarget = useRef(0);
+  const drumAnim = useRef<AnimationPlaybackControls | null>(null);
+
   useEffect(
     () => () => {
       flipAnim.current?.stop();
+      leverAnim.current?.stop();
+      drumAnim.current?.stop();
       document.body.style.cursor = "";
     },
     [],
   );
 
+  const leverHit = (e: ThreeEvent<PointerEvent | MouseEvent>) =>
+    e.intersections[0]?.object === e.object && LEVER_HANDLES.has(e.object.name);
+  /** Swing the lever down; at the bottom turn the drum a quarter and let the lever spring back. */
+  const pullLever = () => {
+    leverAnim.current?.stop();
+    leverAnim.current = animate(leverAngle.current, LEVER_SWING, {
+      duration: 0.28,
+      ease: [0.5, 0, 0.75, 0],
+      onUpdate: (v) => (leverAngle.current = v),
+      onComplete: () => {
+        drumTarget.current += DRUM_STEP;
+        drumAnim.current?.stop();
+        drumAnim.current = animate(drumAngle.current, drumTarget.current, {
+          type: "spring",
+          stiffness: 120,
+          damping: 14,
+          onUpdate: (v) => (drumAngle.current = v),
+        });
+        leverAnim.current = animate(leverAngle.current, 0, {
+          type: "spring",
+          stiffness: 170,
+          damping: 13,
+          onUpdate: (v) => (leverAngle.current = v),
+        });
+      },
+    });
+  };
+
   // Only the nearest hit counts, so a panel in front of a button doesn't press it.
   const buttonOf = (e: ThreeEvent<PointerEvent | MouseEvent>) =>
     e.intersections[0]?.object === e.object ? BUTTONS[e.object.name] : undefined;
   const onClick = (e: ThreeEvent<MouseEvent>) => {
+    if (leverHit(e)) {
+      e.stopPropagation();
+      pullLever();
+      return;
+    }
     const dir = buttonOf(e);
     if (!dir) return;
     e.stopPropagation();
@@ -642,30 +969,45 @@ const Favela = ({ progress, onFrame }: FavelaProps) => {
     });
   };
   const onPointerOver = (e: ThreeEvent<PointerEvent>) => {
-    if (buttonOf(e)) document.body.style.cursor = "pointer";
+    // Also runs on pointer move (moving between parts of the model fires no new "over"), and once
+    // per object under the pointer, so judge by the nearest hit only and stop there. If the nearest
+    // thing isn't part of the model (a "view" label), leave the cursor to it.
+    const nearest = e.intersections[0]?.object;
+    if (nearest !== e.object) return;
+    e.stopPropagation();
+    document.body.style.cursor = BUTTONS[nearest.name] || LEVER_HANDLES.has(nearest.name) ? "pointer" : "";
   };
   const onPointerOut = () => (document.body.style.cursor = "");
   const aspect = useThree((s) => s.size.width / s.size.height);
   const framing = useMemo(() => frameFor(bounds, aspect), [bounds, aspect]);
 
-  // Board focus: 0 = normal scroll view, 1 = camera square-on in front of the project board.
+  // Board focus: 0 = normal scroll view, 1 = camera square-on in front of the chosen board.
   const focus = useRef(0);
   const focused = useRef(false);
+  /** Which board the camera is heading to (or last left); kept while easing back out. */
+  const focusIndex = useRef(0);
   const focusAnim = useRef<AnimationPlaybackControls | null>(null);
-  const focusPose = useMemo(() => {
-    if (!board) return null;
-    const size = board.box.getSize(new THREE.Vector3());
-    const tan = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
-    const width = Math.max(size.x, size.z);
-    const distance = Math.max(
-      (size.y / 2 + BOARD_MARGIN) / tan,
-      (width / 2 + BOARD_MARGIN) / (tan * aspect),
-    );
-    return { position: board.center.clone().addScaledVector(board.normal, distance), lookAt: board.center };
-  }, [board, aspect]);
+  const focusPoses = useMemo(
+    () =>
+      boards.map((board) => {
+        const size = board.box.getSize(new THREE.Vector3());
+        const tan = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+        const width = Math.max(size.x, size.z);
+        const distance = Math.max(
+          (size.y / 2 + BOARD_MARGIN) / tan,
+          (width / 2 + BOARD_MARGIN) / (tan * aspect),
+        );
+        return { position: board.center.clone().addScaledVector(board.normal, distance), lookAt: board.center };
+      }),
+    [boards, aspect],
+  );
 
-  const setFocused = (on: boolean) => {
-    if (focused.current === on) return;
+  /** Fly to board `index`, or back to the scroll view with `null`. */
+  const setFocused = (index: number | null) => {
+    const on = index !== null;
+    if (on && focused.current && index === focusIndex.current) return;
+    if (!on && !focused.current) return;
+    if (on) focusIndex.current = index;
     focused.current = on;
     focusAnim.current?.stop();
     focusAnim.current = animate(focus.current, on ? 1 : 0, {
@@ -680,7 +1022,7 @@ const Favela = ({ progress, onFrame }: FavelaProps) => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || !focused.current) return;
       e.stopPropagation();
-      setFocused(false);
+      setFocused(null);
     };
     window.addEventListener("keydown", onKey, { capture: true });
     return () => {
@@ -690,22 +1032,29 @@ const Favela = ({ progress, onFrame }: FavelaProps) => {
   }, []);
   const spinner = useRef<THREE.Group>(null);
   const target = useRef(new THREE.Vector3());
-  const placed = useRef(false);
+  // Single smoothed scroll value driving both the camera and the clouds.
+  const smooth = useRef<number | null>(null);
   // Pivot on the tower's own vertical axis so it turns in place.
   const axis = bounds.all.getCenter(new THREE.Vector3());
 
   useEffect(() => onFrame(framing), [framing, onFrame]);
 
+  // Priority -1: runs before the clouds' frame callback, so they use this frame's scroll value.
   useFrame(({ camera }, delta) => {
-    const y = THREE.MathUtils.lerp(framing.startY, framing.endY, progress.current ?? 0);
-    const goal = new THREE.Vector3(framing.center.x, y, framing.center.z);
-    if (placed.current) target.current.lerp(goal, 1 - Math.exp(-10 * delta));
-    else {
-      target.current.copy(goal);
-      placed.current = true;
-    }
+    const raw = progress.current ?? 0;
+    // Frame-rate independent ease towards the scrollbar; clamp delta so a stalled tab doesn't jump.
+    smooth.current =
+      smooth.current === null
+        ? raw
+        : THREE.MathUtils.damp(smooth.current, raw, SCROLL_DAMPING, Math.min(delta, 0.1));
+    if (Math.abs(smooth.current - raw) < 1e-5) smooth.current = raw;
+    onSmoothProgress(smooth.current);
+
+    const y = THREE.MathUtils.lerp(framing.startY, framing.endY, smooth.current);
+    target.current.set(framing.center.x, y, framing.center.z);
     camera.position.copy(target.current).addScaledVector(VIEW_DIR, framing.distance);
     _look.copy(target.current);
+    const focusPose = focusPoses[focusIndex.current];
     if (focusPose && focus.current > 0) {
       camera.position.lerp(focusPose.position, focus.current);
       _look.lerp(focusPose.lookAt, focus.current);
@@ -719,7 +1068,9 @@ const Favela = ({ progress, onFrame }: FavelaProps) => {
     if (spinner.current) spinner.current.rotation.y = SPIN * t;
 
     for (const f of flippers) setFlip(f, flip.current);
-  });
+    if (lever) setFlip(lever, leverAngle.current);
+    if (drum) setFlip(drum, drumAngle.current);
+  }, -1);
 
   return (
     <>
@@ -730,10 +1081,26 @@ const Favela = ({ progress, onFrame }: FavelaProps) => {
             object={root}
             onClick={onClick}
             onPointerOver={onPointerOver}
+            onPointerMove={onPointerOver}
             onPointerOut={onPointerOut}
           />
-          {board && (
+          {about.map((label) => (
             <Text
+              key={label.key}
+              font={ABOUT_TEXT.font}
+              fontSize={label.size}
+              color={ABOUT_TEXT.color}
+              anchorX="center"
+              anchorY="middle"
+              position={label.position}
+              quaternion={label.quaternion}
+            >
+              {label.text}
+            </Text>
+          ))}
+          {boards.map((board, i) => (
+            <Text
+              key={i}
               font={VIEW_LABEL.font}
               fontSize={VIEW_LABEL.size}
               color={VIEW_LABEL.color}
@@ -743,14 +1110,14 @@ const Favela = ({ progress, onFrame }: FavelaProps) => {
               quaternion={board.label.quaternion}
               onClick={(e) => {
                 e.stopPropagation();
-                setFocused(true);
+                setFocused(i);
               }}
               onPointerOver={() => (document.body.style.cursor = "pointer")}
               onPointerOut={onPointerOut}
             >
               {VIEW_LABEL.text}
             </Text>
-          )}
+          ))}
         </group>
       </group>
     </>
@@ -786,8 +1153,11 @@ const Grain = () => (
 
 const FavelaScene = () => {
   const scroller = useRef<HTMLDivElement>(null);
-  const { scrollYProgress } = useScroll({ container: scroller });
-  const cloudsY = useTransform(scrollYProgress, [0, 1], ["0%", "-50%"]);
+  // The clouds read the camera's smoothed scroll value in the same frame, so the two never drift apart.
+  const smoothProgress = useRef(0);
+  const onSmoothProgress = useCallback((p: number) => {
+    smoothProgress.current = p;
+  }, []);
   const progress = useRef(0);
   // Scroll length, in viewport heights, so one scrolled pixel pans the camera by one on-screen pixel.
   const [pages, setPages] = useState(1);
@@ -816,11 +1186,6 @@ const FavelaScene = () => {
           {/* Sky lives in here, behind the transparent canvas, so the grain on top blends with it
               exactly as it does with the model (the sticky box is its own blending group). */}
           <SketchSkyBackdrop className="absolute inset-0 h-full w-full" />
-          {/* Clouds drift up one screen over the whole scroll — slower than the tower, so they
-              read as further away. */}
-          <motion.div className="absolute inset-x-0 top-0 h-[200%]" style={{ y: cloudsY }}>
-            <SketchSkyClouds className="h-full w-full" />
-          </motion.div>
           {/* Mid quality: native resolution (capped on retina), antialiasing and soft shadows. */}
           <Canvas
             shadows
@@ -830,9 +1195,12 @@ const FavelaScene = () => {
           >
             {/* Ambient fill and a rim from behind; the shadow-casting key light lives with the model. */}
             <hemisphereLight args={[HEMI_SKY, HEMI_GROUND, 1.5]} />
-            <directionalLight position={[-10, 6, -8]} color={LIGHT_COLOR} intensity={0.8} />
+            <directionalLight position={[-10, 6, -8]} color={RIM_COLOR} intensity={0.8} />
+            {/* Clouds drift up one screen over the whole scroll — slower than the tower, so they
+                read as further away. */}
+            <SkyClouds scroll={smoothProgress} />
             <Suspense fallback={null}>
-              <Favela progress={progress} onFrame={onFrame} />
+              <Favela progress={progress} onFrame={onFrame} onSmoothProgress={onSmoothProgress} />
             </Suspense>
           </Canvas>
           <Grain />

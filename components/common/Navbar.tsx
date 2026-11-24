@@ -81,7 +81,7 @@ const Navbar = () => {
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-                className="fixed inset-0 z-50 bg-[#bfd0d3]"
+                className="fixed inset-0 z-50 bg-[#d0351e]"
               >
                 <FavelaScene />
                 <div
@@ -94,7 +94,7 @@ const Navbar = () => {
                     type="button"
                     onClick={() => setMagic(false)}
                     aria-label="Close 3D view"
-                    className="press pointer-events-auto cursor-pointer px-2 py-1 text-muted-foreground hover:text-foreground"
+                    className="press pointer-events-auto cursor-pointer px-2 py-1 text-[#f6dcc8]/80 hover:text-[#fff4ea]"
                   >
                     Close
                   </button>
