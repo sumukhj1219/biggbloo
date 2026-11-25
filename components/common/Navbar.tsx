@@ -9,10 +9,15 @@ import { AnimatePresence, motion } from "motion/react";
 import { cn } from "@/lib/utils";
 import { amatic } from "@/lib/fonts";
 import SelectFrame from "@/components/ui/SelectFrame";
+import SunLoader, { restartSunLoader } from "@/components/ui/SunLoader";
 
 const MotionLink = motion.create(Link);
 
-const FavelaScene = dynamic(() => import("@/components/three/FavelaScene"), { ssr: false });
+// The same sun loader shows while the 3D code downloads, then FavelaScene's own takes over at 0%.
+const FavelaScene = dynamic(() => import("@/components/three/FavelaScene"), {
+  ssr: false,
+  loading: () => <SunLoader className="absolute inset-0 bg-[#d0351e]" />,
+});
 
 const links = [
   { label: "Home", href: "/" },
@@ -37,7 +42,9 @@ const Navbar = () => {
         <ul className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm sm:text-base">
           {links.map(({ label, href }) => {
             const isActive =
-              href === "/" ? pathname === "/" : !href.includes("#") && pathname.startsWith(href);
+              href === "/"
+                ? pathname === "/"
+                : !href.includes("#") && pathname.startsWith(href);
             return (
               <li key={href}>
                 <MotionLink
@@ -52,7 +59,9 @@ const Navbar = () => {
                   )}
                 >
                   {/* The current page's frame glides to the new link on navigation. */}
-                  <SelectFrame layoutId={isActive ? "nav-selection" : undefined} />
+                  <SelectFrame
+                    layoutId={isActive ? "nav-selection" : undefined}
+                  />
                   {label}
                 </MotionLink>
               </li>
@@ -61,7 +70,10 @@ const Navbar = () => {
         </ul>
         <motion.button
           type="button"
-          onClick={() => setMagic(true)}
+          onClick={() => {
+            restartSunLoader();
+            setMagic(true);
+          }}
           aria-pressed={magic}
           initial="rest"
           animate="rest"

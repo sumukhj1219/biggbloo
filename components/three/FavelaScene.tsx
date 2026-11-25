@@ -3,14 +3,18 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import * as THREE from "three";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
-import { Text, useGLTF } from "@react-three/drei";
+import { Text, useGLTF, useProgress } from "@react-three/drei";
 import { SketchSkyBackdrop } from "@/components/ui/SketchSky";
 import SkyClouds from "@/components/three/SkyClouds";
 import { createChariotWheel } from "@/components/three/chariotWheel";
 import { createBullHorn } from "@/components/three/bullHorn";
+import { createHangingCloth } from "@/components/three/hangingCloth";
 import { indianPillarGeometry } from "@/components/three/indianPillar";
+import { giantPillarGeometry } from "@/components/three/giantPillar";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { animate, type AnimationPlaybackControls } from "motion/react";
+import { animate, motion, useReducedMotion, type AnimationPlaybackControls } from "motion/react";
+import SunLoader from "@/components/ui/SunLoader";
+import PortalReveal from "@/components/ui/PortalReveal";
 
 const FAVELA_URL = "/models/favella.glb";
 /** The topmost building, framed on open; everything below is revealed by scrolling. */
@@ -33,8 +37,15 @@ const MODEL_YAW = -Math.PI / 4;
 const SCREEN_X = 0.7;
 /** Share of the screen width the top building takes up on landscape screens (portrait fits it edge to edge). */
 const SCREEN_SHARE = 0.25;
-/** Extra camera zoom on top of the fitted framing (1 = fitted, 1.2 = 20% closer). */
+/** Extra camera zoom on top of the fitted framing on landscape screens (1 = fitted, 1.2 = 20% closer). */
 const ZOOM = 1.2;
+/**
+ * Same for portrait screens (phones), on top of fitting the whole tower edge to edge. The left
+ * side stays pinned to the screen's left edge, so zooming in only crops the right side.
+ */
+const MOBILE_ZOOM = 1.6;
+/** Sky left between the tower's left side and the screen's left edge on portrait screens, in world units. */
+const MOBILE_LEFT_GAP = 0.15;
 
 /**
  * Evening light, picking up the red-orange sky: a warm peach key light, an orange rim from the
@@ -199,13 +210,54 @@ const addBullHorns = (root: THREE.Object3D) => {
 };
 
 /**
+ * A red cloth with a gold sun, tied between the two gopurams on the lever house's roof edge facing the
+ * viewer's left, blown out towards the left of the screen.
+ */
+const CLOTH_KNOTS = ["Gopuram", "Gopuram.003"];
+const CLOTH_ROOF = "Roof.003";
+/** Knots sit this far above each gopuram's origin, just under its finial tip. */
+const CLOTH_KNOT_HEIGHT = 0.1;
+const CLOTH_LENGTH = 7;
+const addHangingCloth = (root: THREE.Object3D) => {
+  const [a, b] = CLOTH_KNOTS.map((n) => byName(root, n));
+  const roof = byName(root, CLOTH_ROOF);
+  if (!a || !b || !roof) return null;
+  // Model space (the root carries the model's yaw), so the cloth turns with the tower.
+  const local = (o: THREE.Object3D) =>
+    root.worldToLocal(o.getWorldPosition(new THREE.Vector3()));
+  const ka = local(a).setY(local(a).y + CLOTH_KNOT_HEIGHT);
+  const kb = local(b).setY(local(b).y + CLOTH_KNOT_HEIGHT);
+  // The wind blows it away from the roof, square to the line between the knots.
+  const across = new THREE.Vector3().subVectors(kb, ka).setY(0).normalize();
+  const out = new THREE.Vector3()
+    .addVectors(ka, kb)
+    .multiplyScalar(0.5)
+    .sub(local(roof))
+    .setY(0);
+  out.addScaledVector(across, -out.dot(across)).normalize();
+  const cloth = createHangingCloth({ a: ka, b: kb, out, length: CLOTH_LENGTH });
+  cloth.mesh.name = "Hanging-cloth";
+  root.add(cloth.mesh);
+  return cloth;
+};
+
+/**
  * The Blender "Cylinder" legs ("Cylinder", "Cylinder.001", …) are swapped for carved Indian
  * temple pillars of the same radius and height, white like the houses with green moss.
  */
 const PILLAR = "Cylinder";
+/** The two "Big Pillar" cylinders under the tower become giant temple-hall pillars, in the houses' white. */
+const BIG_PILLAR = "Big_Pillar";
 const carvePillars = (root: THREE.Object3D) => {
   root.traverse((obj) => {
-    if (!(obj instanceof THREE.Mesh) || !obj.name.startsWith(PILLAR)) return;
+    if (!(obj instanceof THREE.Mesh)) return;
+    if (obj.name.startsWith(BIG_PILLAR)) {
+      obj.geometry.computeBoundingBox();
+      obj.geometry = giantPillarGeometry(obj.geometry.boundingBox!);
+      obj.material = BIG_PILLAR_MATERIAL;
+      return;
+    }
+    if (!obj.name.startsWith(PILLAR)) return;
     obj.geometry.computeBoundingBox();
     obj.geometry = indianPillarGeometry(obj.geometry.boundingBox!);
     obj.material = PILLAR_MATERIAL;
@@ -261,7 +313,22 @@ const MOSS_GLSL = /* glsl */ `
           float clump = dirtNoise(vDirtPos * 30.0);
           vec3 green = mix(${toGlsl(MOSS.dark)}, ${toGlsl(MOSS.light)}, clump);
           diffuseColor.rgb = mix(diffuseColor.rgb, green, moss * mix(0.55, 1.0, clump) * ${MOSS.strength.toFixed(2)});`;
-const dirty = (material: THREE.MeshLambertMaterial, { mossy = false } = {}) => {
+/**
+ * Below the tower the big pillars dissolve into an ordered (Bayer) dither between these world
+ * heights, and the scroll stops there: the pillars plainly carry on down, but the way is barred.
+ */
+const DITHER = { top: -0.6, bottom: -4.2 };
+/** Size of a dither cell, in screen pixels. */
+const DITHER_PIXEL = 3;
+const DITHER_GLSL = /* glsl */ `
+  float bayer2(vec2 a) { a = floor(a); return fract(a.x / 2.0 + a.y * a.y * 0.75); }
+  float bayer4(vec2 a) { return bayer2(0.5 * a) * 0.25 + bayer2(a); }
+  float bayer8(vec2 a) { return bayer4(0.5 * a) * 0.25 + bayer2(a); }`;
+
+const dirty = (
+  material: THREE.MeshLambertMaterial,
+  { mossy = false, dither = false }: { mossy?: boolean; dither?: boolean } = {},
+) => {
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vDirtPos;\nvarying vec3 vDirtNormal;")
@@ -296,11 +363,21 @@ const dirty = (material: THREE.MeshLambertMaterial, { mossy = false } = {}) => {
         }
         float dirtFbm(vec3 p) {
           return dirtNoise(p) * 0.55 + dirtNoise(p * 2.1) * 0.3 + dirtNoise(p * 4.3) * 0.15;
-        }`,
+        }
+        ${dither ? DITHER_GLSL : ""}`,
       )
       .replace(
         "#include <color_fragment>",
         /* glsl */ `#include <color_fragment>
+        ${
+          dither
+            ? `{
+          // Fade out downwards through the dither: fewer and fewer pixels survive.
+          float keep = smoothstep(${DITHER.bottom.toFixed(2)}, ${DITHER.top.toFixed(2)}, vDirtPos.y);
+          if (keep <= bayer8(gl_FragCoord.xy / ${DITHER_PIXEL.toFixed(1)})) discard;
+        }`
+            : ""
+        }
         {
           // Orange stains first, so the brown dirt can sit on top of them.
           float st = ${ORANGE_STAIN.threshold.toFixed(2)};
@@ -316,12 +393,15 @@ const dirty = (material: THREE.MeshLambertMaterial, { mossy = false } = {}) => {
         }`,
       );
   };
-  material.customProgramCacheKey = () => (mossy ? "favela-dirt-moss" : "favela-dirt");
+  material.customProgramCacheKey = () =>
+    `favela-dirt${mossy ? "-moss" : ""}${dither ? "-dither" : ""}`;
   return material;
 };
 const HOUSE_MATERIAL = dirty(lambert("#ffffff"));
 /** Carved pillars match the houses (white with dirt), plus green moss. */
 const PILLAR_MATERIAL = dirty(lambert("#ffffff"), { mossy: true });
+/** The houses' white with dirt, dithering away towards the bottom. */
+const BIG_PILLAR_MATERIAL = dirty(lambert("#ffffff"), { dither: true });
 
 /** Button bases and the project-name frame are wood like the planks. */
 const BUTTON_MATERIAL = woody(lambert(WOOD_COLOR), PLANK_GRAIN, "favela-wood-button");
@@ -527,10 +607,21 @@ type Framing = {
   endY: number;
   center: THREE.Vector3;
   visibleHeight: number;
+  /** How far the camera slides screen-right over the spin, keeping the tower's left side pinned. */
+  leftDrift: number;
 };
 
 /** Model measurements, taken once in the model's resting pose. */
-type Bounds = { all: THREE.Box3; top: THREE.Box3; markerY: number };
+type Bounds = {
+  all: THREE.Box3;
+  top: THREE.Box3;
+  markerY: number;
+  /** Widest the whole tower (horns included) gets on screen at any point of its spin. */
+  fullWidth: number;
+  /** How far the tower reaches to screen-left of its spin axis before and after its spin (negative). */
+  leftStart: number;
+  leftEnd: number;
+};
 
 /** GLTFLoader strips dots from node names ("Cube.010-scroll" → "Cube010-scroll"). */
 const byName = (root: THREE.Object3D, name: string) =>
@@ -774,21 +865,25 @@ const useFavela = () => {
     const all = new THREE.Box3().setFromObject(root);
     const top = root.getObjectByName(TOP_BUILDING);
     const marker = byName(root, SPIN_MARKER);
+    // After measuring, so the horns don't change the camera framing.
+    addBullHorns(root);
+    root.updateMatrixWorld(true);
     const bounds: Bounds = {
       all,
       top: top ? new THREE.Box3().setFromObject(top) : all,
       markerY: marker ? marker.getWorldPosition(new THREE.Vector3()).y : -Infinity,
+      // Portrait screens fit this instead, so nothing spills off the sides.
+      ...spunExtent(root, all.getCenter(new THREE.Vector3())),
     };
-    // After measuring, so the horns don't change the camera framing.
-    addBullHorns(root);
-    root.updateMatrixWorld(true);
+    // After measuring too: it's meant to run off the screen's left edge.
+    const cloth = addHangingCloth(root);
     const flippers = FLIPPERS.map((f) => makeFlipper(root, f.parts, f.pins)).filter(
       (f) => f !== null,
     );
     const lever = makePivot(root, [LEVER], LEVER, new THREE.Vector3(0, 0, 1));
     const drum = makePivot(root, DRUM_PARTS, DRUM_ROTOR, new THREE.Vector3(0, 1, 0));
     const boards = FOCUS_TARGETS.map((t) => readBoard(root, t)).filter((b) => b !== null);
-    return { root, bounds, flippers, lever, drum, boards, about: readAboutLabels(root) };
+    return { root, bounds, flippers, lever, drum, boards, cloth, about: readAboutLabels(root) };
   }, [scene]);
 };
 
@@ -805,29 +900,82 @@ const screenWidth = (box: THREE.Box3) => {
   return max - min;
 };
 
-const frameFor = ({ all, top: topBox }: Bounds, aspect: number): Framing => {
+/**
+ * Widest on-screen width of the model's actual geometry as the tower spins from 0 to SPIN about
+ * the vertical axis through `pivot`. Uses vertices rather than a bounding box, which on the yawed
+ * model would be nearly twice as wide as the real thing.
+ */
+const spunExtent = (root: THREE.Object3D, pivot: THREE.Vector3) => {
+  const xz: number[] = [];
+  const v = new THREE.Vector3();
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const pos = obj.geometry.getAttribute("position");
+    if (!pos) return;
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(obj.matrixWorld);
+      xz.push(v.x - pivot.x, v.z - pivot.z);
+    }
+  });
+  let widest = 0;
+  let leftStart = 0;
+  let leftEnd = 0;
+  const steps = 8;
+  for (let s = 0; s <= steps; s++) {
+    const a = (SPIN * s) / steps;
+    // Screen-right after turning the model by `a` (same sense as Object3D.rotation.y).
+    const rx = SCREEN_RIGHT.x * Math.cos(a) - SCREEN_RIGHT.z * Math.sin(a);
+    const rz = SCREEN_RIGHT.x * Math.sin(a) + SCREEN_RIGHT.z * Math.cos(a);
+    let min = Infinity;
+    let max = -Infinity;
+    for (let i = 0; i < xz.length; i += 2) {
+      const d = xz[i] * rx + xz[i + 1] * rz;
+      if (d < min) min = d;
+      if (d > max) max = d;
+    }
+    widest = Math.max(widest, max - min);
+    if (s === 0) leftStart = min;
+    if (s === steps) leftEnd = min;
+  }
+  return { fullWidth: widest, leftStart, leftEnd };
+};
+
+const frameFor = (
+  { all, top: topBox, fullWidth, leftStart, leftEnd }: Bounds,
+  aspect: number,
+): Framing => {
   // Visible window: from the very top of the model down to the bottom of the top building.
   const windowTop = all.max.y + MARGIN;
   const windowBottom = topBox.min.y - MARGIN;
-  // Fit the width of the top building only (as seen on screen) — on narrow screens the rest of
-  // the tower may spill past the edges rather than zooming out to reveal everything.
-  const width = screenWidth(topBox) + MARGIN * 2;
-  const share = aspect >= 1 ? SCREEN_SHARE : 1;
-  const visibleHeight = Math.max(windowTop - windowBottom, width / (aspect * share)) / ZOOM;
+  // Landscape: fit the top building to a share of the screen width. Portrait: fit the whole tower
+  // edge to edge, so phones see every side of it rather than a zoomed-in slice.
+  const landscape = aspect >= 1;
+  const width = (landscape ? screenWidth(topBox) : fullWidth) + MARGIN * 2;
+  const share = landscape ? SCREEN_SHARE : 1;
+  const visibleHeight =
+    Math.max(windowTop - windowBottom, width / (aspect * share)) / (landscape ? ZOOM : MOBILE_ZOOM);
 
   const distance = visibleHeight / 2 / Math.tan(THREE.MathUtils.degToRad(FOV / 2));
   const half = visibleHeight / 2;
 
   // Look left of the model so it lands right of centre, without pushing it off a narrow screen.
   const visibleWidth = visibleHeight * aspect;
-  const shift = Math.min(visibleWidth * (SCREEN_X - 0.5), Math.max(0, (visibleWidth - width) / 2));
+  // Portrait: pin the tower's left side to the screen's left edge; the zoom crops the right.
+  const shift = landscape
+    ? Math.min(visibleWidth * (SCREEN_X - 0.5), Math.max(0, (visibleWidth - width) / 2))
+    : -(leftStart - MOBILE_LEFT_GAP + visibleWidth / 2);
   const center = all.getCenter(new THREE.Vector3()).addScaledVector(SCREEN_RIGHT, -shift);
+  // When the whole tower fits on screen (narrow phones), centre it rather than pinning it to the top.
+  const fits = visibleHeight >= all.max.y - all.min.y + MARGIN * 2;
+  const middle = (all.max.y + all.min.y) / 2;
   return {
     distance,
-    startY: windowTop - half,
-    endY: Math.min(windowTop - half, all.min.y - MARGIN + half),
+    startY: fits ? middle : windowTop - half,
+    // The scroll ends with the screen's bottom edge just past where the big pillars have dithered away.
+    endY: fits ? middle : Math.min(windowTop - half, Math.max(all.min.y - MARGIN, DITHER.bottom - 0.3) + half),
     center,
     visibleHeight,
+    leftDrift: landscape ? 0 : leftEnd - leftStart,
   };
 };
 
@@ -869,6 +1017,8 @@ type FavelaProps = {
   onFrame: (framing: Framing) => void;
   /** Called every frame with the smoothed scroll progress, so DOM layers can move in lockstep. */
   onSmoothProgress: (progress: number) => void;
+  /** Called once the model has actually been drawn, so the loading screen can go. */
+  onReady: () => void;
 };
 
 /** How quickly the view catches up with the scrollbar (per second); higher = snappier. */
@@ -876,8 +1026,11 @@ const SCROLL_DAMPING = 9;
 
 const _look = new THREE.Vector3();
 
-const Favela = ({ progress, onFrame, onSmoothProgress }: FavelaProps) => {
-  const { root, bounds, flippers, lever, drum, boards, about } = useFavela();
+/** Frames drawn after compiling before the model counts as on screen (textures upload on first use). */
+const READY_FRAMES = 3;
+
+const Favela = ({ progress, onFrame, onSmoothProgress, onReady }: FavelaProps) => {
+  const { root, bounds, flippers, lever, drum, boards, cloth, about } = useFavela();
   const gl = useThree((s) => s.gl);
 
   // Reflections for the silver arrows: a small studio-like room baked once into an env map.
@@ -1039,8 +1192,36 @@ const Favela = ({ progress, onFrame, onSmoothProgress }: FavelaProps) => {
 
   useEffect(() => onFrame(framing), [framing, onFrame]);
 
+  // Ready once every shader is compiled, every label's font is in, and a few frames have been
+  // drawn; until then the loading screen stays up instead of the model popping in piece by piece.
+  const scene = useThree((s) => s.scene);
+  const camera = useThree((s) => s.camera);
+  const labelCount = about.length + boards.length;
+  const labelsSynced = useRef(new Set<string>());
+  const compiled = useRef(false);
+  const framesDrawn = useRef(0);
+  const readySent = useRef(false);
+  useEffect(() => {
+    let live = true;
+    gl.compileAsync(scene, camera)
+      .catch(() => {})
+      .finally(() => {
+        if (live) compiled.current = true;
+      });
+    return () => {
+      live = false;
+    };
+  }, [gl, scene, camera]);
+  useFrame(() => {
+    if (readySent.current || !compiled.current || labelsSynced.current.size < labelCount) return;
+    if (++framesDrawn.current < READY_FRAMES) return;
+    readySent.current = true;
+    onReady();
+  });
+
   // Priority -1: runs before the clouds' frame callback, so they use this frame's scroll value.
-  useFrame(({ camera }, delta) => {
+  useFrame(({ camera, clock }, delta) => {
+    cloth?.update(clock.elapsedTime);
     const raw = progress.current ?? 0;
     // Frame-rate independent ease towards the scrollbar; clamp delta so a stalled tab doesn't jump.
     smooth.current =
@@ -1052,6 +1233,8 @@ const Favela = ({ progress, onFrame, onSmoothProgress }: FavelaProps) => {
 
     const y = THREE.MathUtils.lerp(framing.startY, framing.endY, smooth.current);
     target.current.set(framing.center.x, y, framing.center.z);
+    if (framing.startY === framing.endY)
+      target.current.addScaledVector(SCREEN_RIGHT, framing.leftDrift * smooth.current);
     camera.position.copy(target.current).addScaledVector(VIEW_DIR, framing.distance);
     _look.copy(target.current);
     const focusPose = focusPoses[focusIndex.current];
@@ -1064,7 +1247,13 @@ const Favela = ({ progress, onFrame, onSmoothProgress }: FavelaProps) => {
     // Spin follows the (smoothed) camera: none until the marker reaches mid-screen, full at the end.
     const spinStart = Math.min(bounds.markerY, framing.startY);
     const range = spinStart - framing.endY;
-    const t = range > 0 ? THREE.MathUtils.clamp((spinStart - target.current.y) / range, 0, 1) : 0;
+    // When the whole tower fits on screen the camera never moves, so scrolling only spins it.
+    const t =
+      framing.startY === framing.endY
+        ? smooth.current
+        : range > 0
+          ? THREE.MathUtils.clamp((spinStart - target.current.y) / range, 0, 1)
+          : 0;
     if (spinner.current) spinner.current.rotation.y = SPIN * t;
 
     for (const f of flippers) setFlip(f, flip.current);
@@ -1094,6 +1283,7 @@ const Favela = ({ progress, onFrame, onSmoothProgress }: FavelaProps) => {
               anchorY="middle"
               position={label.position}
               quaternion={label.quaternion}
+              onSync={() => labelsSynced.current.add(label.key)}
             >
               {label.text}
             </Text>
@@ -1108,6 +1298,7 @@ const Favela = ({ progress, onFrame, onSmoothProgress }: FavelaProps) => {
               anchorY="top"
               position={board.label.position}
               quaternion={board.label.quaternion}
+              onSync={() => labelsSynced.current.add(`board-${i}`)}
               onClick={(e) => {
                 e.stopPropagation();
                 setFocused(i);
@@ -1163,7 +1354,9 @@ const FavelaScene = () => {
   const [pages, setPages] = useState(1);
 
   const onFrame = useMemo(
-    () => (f: Framing) => setPages(1 + Math.abs(f.startY - f.endY) / f.visibleHeight),
+    // A tower that fits on screen still gets one screen of scroll, to drive its spin.
+    () => (f: Framing) =>
+      setPages(f.startY === f.endY ? 2 : 1 + Math.abs(f.startY - f.endY) / f.visibleHeight),
     [],
   );
 
@@ -1174,39 +1367,85 @@ const FavelaScene = () => {
     progress.current = max > 0 ? el.scrollTop / max : 0;
   };
 
+  // Loading screen until the model is downloaded, compiled and drawn, and the sun has filled.
+  // Downloading counts for up to 90%; the rest waits for the model to report it's on screen.
+  const { progress: loaded } = useProgress();
+  const [ready, setReady] = useState(false);
+  const onReady = useCallback(() => setReady(true), []);
+  // Then a portal tears open from the sun's centre onto the scene (or, with reduced motion, it fades).
+  const [phase, setPhase] = useState<"loading" | "opening" | "open">("loading");
+  const sunRef = useRef<SVGSVGElement>(null);
+  const reduceMotion = useReducedMotion();
+
   return (
-    <div
-      ref={scroller}
-      onScroll={onScroll}
-      data-lenis-prevent
-      className="absolute inset-0 overflow-y-auto overscroll-contain"
-    >
-      <div className="relative" style={{ height: `${pages * 100}dvh` }}>
-        <div className="sticky top-0 h-dvh w-full overflow-hidden">
-          {/* Sky lives in here, behind the transparent canvas, so the grain on top blends with it
+    <>
+      <div
+        ref={scroller}
+        onScroll={onScroll}
+        data-lenis-prevent
+        className="absolute inset-0 overflow-y-auto overscroll-contain"
+      >
+        <div className="relative" style={{ height: `${pages * 100}dvh` }}>
+          <div className="sticky top-0 h-dvh w-full overflow-hidden">
+            {/* Sky lives in here, behind the transparent canvas, so the grain on top blends with it
               exactly as it does with the model (the sticky box is its own blending group). */}
-          <SketchSkyBackdrop className="absolute inset-0 h-full w-full" />
-          {/* Mid quality: native resolution (capped on retina), antialiasing and soft shadows. */}
-          <Canvas
-            shadows
-            dpr={RENDER_SCALE}
-            gl={{ antialias: true }}
-            camera={{ fov: FOV, near: 0.1, far: 500 }}
-          >
-            {/* Ambient fill and a rim from behind; the shadow-casting key light lives with the model. */}
-            <hemisphereLight args={[HEMI_SKY, HEMI_GROUND, 1.5]} />
-            <directionalLight position={[-10, 6, -8]} color={RIM_COLOR} intensity={0.8} />
-            {/* Clouds drift up one screen over the whole scroll — slower than the tower, so they
-                read as further away. */}
-            <SkyClouds scroll={smoothProgress} />
-            <Suspense fallback={null}>
-              <Favela progress={progress} onFrame={onFrame} onSmoothProgress={onSmoothProgress} />
-            </Suspense>
-          </Canvas>
-          <Grain />
+            <SketchSkyBackdrop className="absolute inset-0 h-full w-full" />
+            {/* Mid quality: native resolution (capped on retina), antialiasing and soft shadows. */}
+            <Canvas
+              shadows
+              dpr={RENDER_SCALE}
+              gl={{ antialias: true }}
+              camera={{ fov: FOV, near: 0.1, far: 500 }}
+            >
+              {/* Ambient fill and a rim from behind; the shadow-casting key light lives with the model. */}
+              <hemisphereLight args={[HEMI_SKY, HEMI_GROUND, 1.5]} />
+              <directionalLight position={[-10, 6, -8]} color={RIM_COLOR} intensity={0.8} />
+              {/* Clouds drift up one screen over the whole scroll — slower than the tower, so they
+                  read as further away. */}
+              <SkyClouds scroll={smoothProgress} />
+              <Suspense fallback={null}>
+                <Favela
+                  progress={progress}
+                  onFrame={onFrame}
+                  onSmoothProgress={onSmoothProgress}
+                  onReady={onReady}
+                />
+              </Suspense>
+            </Canvas>
+            <Grain />
+          </div>
         </div>
       </div>
-    </div>
+      {phase !== "open" && (
+        <motion.div
+          className="absolute inset-0"
+          animate={{ opacity: reduceMotion && phase === "opening" ? 0 : 1 }}
+          transition={{ duration: 0.6 }}
+          onAnimationComplete={() => reduceMotion && phase === "opening" && setPhase("open")}
+        >
+          <PortalReveal
+            className="absolute inset-0 h-full w-full"
+            open={phase === "opening" && !reduceMotion}
+            origin={sunRef}
+            onOpened={() => setPhase("open")}
+          />
+          {/* The sun shrinks away into the portal as it opens. */}
+          <motion.div
+            className="absolute inset-0"
+            animate={phase === "opening" ? { opacity: 0, scale: 0.6 } : { opacity: 1, scale: 1 }}
+            transition={{ duration: 0.45, ease: [0.4, 0, 1, 1] }}
+          >
+            <SunLoader
+              className="h-full w-full"
+              sunRef={sunRef}
+              progress={loaded * 0.9}
+              done={ready}
+              onFilled={() => setPhase("opening")}
+            />
+          </motion.div>
+        </motion.div>
+      )}
+    </>
   );
 };
 
