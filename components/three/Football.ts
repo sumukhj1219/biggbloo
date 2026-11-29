@@ -7,8 +7,8 @@ export const FOOTBALL = "football";
 
 // Units are scene units (the monolith is ~10 tall) and seconds.
 const GRAVITY = 9;
-const KICK_SPEED = 3.4;
-const KICK_LIFT = 3;
+const KICK_LIFT = 3.2; // upward speed of a hop
+const KICK_SPIN = 7; // rad/s of tumble while it's in the air
 const BOUNCE = 0.5; // share of vertical speed kept on each ground bounce
 const WALL_BOUNCE = 0.6; // share of speed into an obstacle kept when bouncing off it
 const ROLL_FRICTION = 1.1; // per second, exponential
@@ -173,8 +173,8 @@ const step = (scene: THREE.Object3D, rig: Rig, s: Ball, dt: number) => {
 };
 
 /**
- * Free-roaming football: `kick` launches it away from a point (scene space); it then flies, bounces
- * off the landscape and obstacles, rolls to a stop and stays there. Rolling off the island respawns it.
+ * Football that hops on its spot: `kick` (given the click point, in scene space) bounces it straight up,
+ * tumbling away from the click, and it bounces on the landscape until it settles back where it started.
  */
 export const useFootball = (scene: THREE.Object3D, enabled: boolean) => {
   const rig = useRef<Rig | null>(null);
@@ -219,13 +219,13 @@ export const useFootball = (scene: THREE.Object3D, enabled: boolean) => {
     if (!r || !enabled || s.respawnAt !== null) return;
     // Measured on the first kick, once the build has put everything in place.
     r.obstacles ??= findObstacles(scene);
+    // It hops straight up on its spot (no sideways push, so it can't roll off the island), tumbling as
+    // if flicked from where it was clicked, then bounces a few times and settles where it started.
     const dir = r.ball.position.clone().sub(from).setY(0);
     if (dir.lengthSq() < 1e-6) dir.set(Math.random() - 0.5, 0, Math.random() - 0.5);
     dir.normalize();
-    // A little scatter so repeated kicks don't trace the same line.
-    dir.applyAxisAngle(UP, (Math.random() - 0.5) * 0.5);
-    s.velocity.addScaledVector(dir, KICK_SPEED * (0.85 + Math.random() * 0.3));
-    s.velocity.y = Math.max(s.velocity.y, 0) + KICK_LIFT * (0.85 + Math.random() * 0.3);
+    s.velocity.set(0, Math.max(s.velocity.y, 0) + KICK_LIFT * (0.85 + Math.random() * 0.3), 0);
+    s.spin.crossVectors(UP, dir).multiplyScalar(KICK_SPIN * (0.8 + Math.random() * 0.4));
     s.awake = true;
   };
 

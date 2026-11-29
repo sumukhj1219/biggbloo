@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import * as THREE from "three";
 import { createPortal } from "@react-three/fiber";
 import { Text } from "@react-three/drei";
-import { FONT_URL, INK } from "./SideboardNav";
+import { FONT_URL, INK, InkMaterial, fitWidth } from "./SideboardNav";
 
 export const PLANK_LABELS: Record<string, string> = {
   "About-plank": "About",
@@ -30,7 +30,12 @@ const placeOnPlank = (plank: THREE.Mesh, monolith: THREE.Object3D) => {
 
   const up = UP.clone().applyQuaternion(worldQuat.invert()).projectOnPlane(normal).normalize();
   const right = up.clone().cross(normal);
+  // How long the plank is along the text's direction, less a margin.
+  const span = box.getSize(new THREE.Vector3());
+  const room =
+    (Math.abs(right.x) * span.x + Math.abs(right.y) * span.y + Math.abs(right.z) * span.z) * 0.82;
   return {
+    room,
     position: new THREE.Vector3(
       center.x,
       sign > 0 ? box.max.y + FACE_LIFT : box.min.y - FACE_LIFT,
@@ -43,7 +48,8 @@ const placeOnPlank = (plank: THREE.Mesh, monolith: THREE.Object3D) => {
 };
 
 const PlankLabel = ({ plank, monolith }: { plank: THREE.Mesh; monolith: THREE.Object3D }) => {
-  const { position, quaternion } = useMemo(() => placeOnPlank(plank, monolith), [plank, monolith]);
+  const { position, quaternion, room } = useMemo(() => placeOnPlank(plank, monolith), [plank, monolith]);
+  const fit = useMemo(() => fitWidth(room), [room]);
   return createPortal(
     <Text
       font={FONT_URL}
@@ -54,7 +60,9 @@ const PlankLabel = ({ plank, monolith }: { plank: THREE.Mesh; monolith: THREE.Ob
       anchorY="middle"
       color={INK}
       userData={{ keepMaterial: true }}
+      onSync={fit}
     >
+      <InkMaterial />
       {PLANK_LABELS[plank.name]}
     </Text>,
     plank,

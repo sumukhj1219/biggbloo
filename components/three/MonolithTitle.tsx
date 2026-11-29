@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import * as THREE from "three";
 import { createPortal } from "@react-three/fiber";
 import { Text } from "@react-three/drei";
-import { FONT_URL, INK } from "./SideboardNav";
+import { FONT_URL, INK, InkMaterial, fitWidth } from "./SideboardNav";
 
 const FACE = new THREE.Vector3(1, 0, 0);
 const TOP_GAP = 3.4;
@@ -38,6 +38,12 @@ const MonolithTitle = ({ monolith }: { monolith: THREE.Mesh }) => {
     const top = monolith.geometry.boundingBox!.max.y - TOP_GAP;
     return LINES.map((line) => ({ ...line, ...placeOnFace(monolith, top - line.drop) }));
   }, [monolith]);
+  const fitTitle = useMemo(() => {
+    monolith.geometry.computeBoundingBox();
+    const box = monolith.geometry.boundingBox!;
+    // The title faces +X, so it runs along z.
+    return fitWidth((box.max.z - box.min.z) * 0.8);
+  }, [monolith]);
 
   return createPortal(
     <>
@@ -52,7 +58,9 @@ const MonolithTitle = ({ monolith }: { monolith: THREE.Mesh }) => {
           anchorY="middle"
           color={INK}
           userData={{ keepMaterial: true }}
+          onSync={fitTitle}
         >
+          <InkMaterial />
           {text}
         </Text>
       ))}

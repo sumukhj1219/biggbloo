@@ -27,9 +27,9 @@ import Wind from "./Wind";
 import SideboardNav, { NAV_ITEMS } from "./SideboardNav";
 import MonolithTitle from "./MonolithTitle";
 import PlankLabels, { PLANK_LABELS } from "./PlankLabels";
-import WorksList from "./WorksList";
 import { FOOTBALL, useFootball } from "./Football";
 import MonolithPebbles, { createPebbleMaterial } from "./MonolithPebbles";
+import { isSwordPart, swordKind, type SwordKind } from "./swordMaterials";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import Crane from "./Crane";
 import {
@@ -144,6 +144,38 @@ const isPlank = (name: string) => name in PLANK_LABELS;
 const isScreen = (name: string) => name.startsWith("sframe") || name.startsWith("sdisplay");
 const isPebble = (name: string) => name.startsWith("pebble");
 
+// The sword in the scene's own palette: edges in the worm gear's steel, the flat a darker steel, the
+// fittings matching the gear, and the grip in plank brown wound with diagonal bands (the barricades'
+// stripe style), so it reads as part of the same world.
+const STEEL: [color: string, noise: string] = ["#8d939e", "#7f8590"];
+// How far to drive the sword into the ground along its own length. As exported its tip hovers just
+// above the ground; 1.3 buries about a fifth of the blade so it reads as planted, not placed.
+const SWORD_SINK = 1.3;
+const SWORD_AXIS = new THREE.Vector3(0, 0, 1); // each part's local +z runs from grip to tip
+
+/** Pushes every sword part down its length by SWORD_SINK, once per loaded model. */
+const plantSword = (scene: THREE.Object3D) => {
+  scene.children
+    .filter((obj) => isSwordPart(obj.name) && !obj.userData.planted)
+    .forEach((obj) => {
+      obj.userData.planted = true;
+      obj.position.addScaledVector(SWORD_AXIS.clone().applyQuaternion(obj.quaternion), SWORD_SINK);
+    });
+};
+
+// How much metal sheen each sword part shows in shadow (the cord grip shows none).
+const SWORD_SHEEN: Record<SwordKind, number> = { blade: 0.9, body: 0.5, fitting: 0.75, grip: 0 };
+const SWORD_LOOK: Record<SwordKind, [color: string, noise: string, stripes?: Stripes]> = {
+  blade: ["#a3a9b3", "#949aa4"],
+  body: ["#5d6169", "#52565d"],
+  fitting: STEEL,
+  grip: [
+    "#8a5a34",
+    "#7d502d",
+    { colors: ["#5e3b20", "#8a5a34"], axis: new THREE.Vector3(0.55, 0.55, 1).normalize(), period: 0.12 },
+  ],
+};
+
 const SCREEN_FRAME: [color: string, grain: string] = ["#8a5a34", "#7d502d"];
 // Blank for now: works will play on these later.
 const SCREEN_GLASS: [color: string, noise: string] = ["#2c2832", "#38333f"];
@@ -154,6 +186,18 @@ const FOOTBALL_LOOK: [color: string, noise: string, patch: string] = ["#f4f0e6",
 
 const isRotorPart = (name: string) =>
   name === "Rotor" || name === "Gear" || name.startsWith("Worm");
+
+// Metal sheen for surfaces in shadow: a glint along edges that turn away from the viewer (rim) and a soft
+// fake reflection of the bright sky on faces angled up toward it. Both fade out as real light arrives, so
+// lit steel looks unchanged and only the dark parts pick up a metallic shine.
+const SHEEN_COLOR = "#dfe6f0";
+const SHEEN_FRAGMENT = `
+  vec3 sheenView = normalize(vViewPosition);
+  float sheenRim = pow(1.0 - abs(dot(normal, sheenView)), 2.5);
+  float sheenSky = smoothstep(0.25, 0.9, reflect(-sheenView, normal).y);
+  float sheenDark = 1.0 - smoothstep(0.04, 0.35, dot(outgoingLight, vec3(0.299, 0.587, 0.114)));
+  outgoingLight += sheenColor * (sheenRim * 0.9 + sheenSky * 0.3) * sheenStrength * sheenDark;
+`;
 
 // A football's 12 black pentagons sit on the vertices of an icosahedron; a dark disc around each reads as one.
 const FOOTBALL_PATCHES_PARS = `
@@ -178,10 +222,11 @@ const createNoiseMaterial = (
   grain?: THREE.Vector3,
   stripes?: Stripes,
   patches?: string,
+  sheen?: number,
 ) => {
   const material = new THREE.MeshLambertMaterial({ color, flatShading: true });
   material.customProgramCacheKey = () =>
-    `noise${fade ? "-fade" : ""}${grain ? "-grain" : ""}${stripes ? "-stripes" : ""}${patches ? "-patches" : ""}`;
+    `noise${fade ? "-fade" : ""}${grain ? "-grain" : ""}${stripes ? "-stripes" : ""}${patches ? "-patches" : ""}${sheen ? "-sheen" : ""}`;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.noiseMap = { value: noiseMap };
     shader.uniforms.noiseColor = { value: new THREE.Color(noiseColor) };
@@ -194,6 +239,10 @@ const createNoiseMaterial = (
       shader.uniforms.stripePeriod = { value: stripes.period };
     }
     if (patches) shader.uniforms.patchColor = { value: new THREE.Color(patches) };
+    if (sheen) {
+      shader.uniforms.sheenColor = { value: new THREE.Color(SHEEN_COLOR) };
+      shader.uniforms.sheenStrength = { value: sheen };
+    }
     if (fade) Object.assign(shader.uniforms, edgeFadeUniforms(fade.edge, fade.dpr));
 
     shader.vertexShader = shader.vertexShader
@@ -224,6 +273,7 @@ const createNoiseMaterial = (
         ${grain ? "uniform vec3 grainScale;" : ""}
         ${stripes ? "uniform vec3 stripeA; uniform vec3 stripeB; uniform vec3 stripeAxis; uniform float stripePeriod;" : ""}
         ${patches ? FOOTBALL_PATCHES_PARS : ""}
+        ${sheen ? "uniform vec3 sheenColor; uniform float sheenStrength;" : ""}
         varying vec3 vNoisePos;
         ${fade ? EDGE_FADE_PARS : ""}`,
       )
@@ -247,6 +297,13 @@ const createNoiseMaterial = (
         }
         ${patches ? "diffuseColor.rgb = mix(diffuseColor.rgb, patchColor * (1.0 - noise * 0.3), footballPatch(normalize(vNoisePos)));" : ""}`,
       );
+    if (sheen) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <opaque_fragment>",
+        `${SHEEN_FRAGMENT}
+        #include <opaque_fragment>`,
+      );
+    }
   };
   return material;
 };
@@ -326,6 +383,7 @@ type BuildParts = {
   planks: THREE.Object3D[];
   screens: THREE.Object3D[];
   decor: THREE.Object3D[];
+  sword: THREE.Object3D[];
   siteProps: THREE.Object3D[];
   grass?: THREE.Object3D;
 };
@@ -339,6 +397,7 @@ const findBuildParts = (scene: THREE.Object3D): BuildParts => {
     planks: [],
     screens: [],
     decor: [],
+    sword: [],
     siteProps: [],
   };
   scene.traverse((obj) => {
@@ -350,6 +409,7 @@ const findBuildParts = (scene: THREE.Object3D): BuildParts => {
     else if (isPlank(obj.name)) parts.planks.push(obj);
     else if (isScreen(obj.name)) parts.screens.push(obj);
     else if (isPebble(obj.name) || obj.name === FOOTBALL) parts.decor.push(obj);
+    else if (isSwordPart(obj.name)) parts.sword.push(obj);
     else if (isSiteProp(obj.name) && obj.parent === scene) parts.siteProps.push(obj);
     else if (obj.name.startsWith("holder-rock")) parts.holderRocks.push(obj);
   });
@@ -375,6 +435,7 @@ const allParts = ({
   planks,
   screens,
   decor,
+  sword,
   siteProps,
   grass,
 }: BuildParts) =>
@@ -388,6 +449,7 @@ const allParts = ({
     ...planks,
     ...screens,
     ...decor,
+    ...sword,
     ...siteProps,
     grass,
   ].filter(
@@ -509,6 +571,7 @@ const playBuild = (parts: BuildParts, root: THREE.Object3D) => {
     planks,
     screens,
     decor,
+    sword,
     siteProps,
     grass,
   } = parts;
@@ -583,6 +646,8 @@ const playBuild = (parts: BuildParts, root: THREE.Object3D) => {
   pop(stand, BUILD.stand);
   pop(planks, BUILD.planks);
   pop(decor, BUILD.decor);
+  // All parts share one pivot, so popping them together grows the sword as a single piece.
+  pop(sword, { delay: BUILD.decor.delay + 0.3, stagger: 0 });
   // A screen and its frame pop as one: same slot, same delay.
   let slot = -1;
   screens.forEach((obj, i) => {
@@ -654,6 +719,7 @@ const playTeardown = (
     planks,
     screens,
     decor,
+    sword,
     siteProps,
     grass,
   } = parts;
@@ -678,6 +744,7 @@ const playTeardown = (
   shrink(planks, TEARDOWN.planks);
   shrink(screens, TEARDOWN.screens);
   shrink(decor, TEARDOWN.decor);
+  shrink(sword, { ...TEARDOWN.decor, stagger: 0 });
   shrink(stand, TEARDOWN.stand);
   shrink(smallRocks, TEARDOWN.smallRocks);
   const unclip = groundClip(root, [...siteProps, ...(monolith ? [...rotor, monolith] : rotor)]);
@@ -924,15 +991,38 @@ const Rock = ({ closing, onClosed, ready, onLoaded }: RockProps & LoadProps) => 
       GRAIN_ACROSS,
     );
     const glassMaterial = createNoiseMaterial(SCREEN_GLASS[0], SCREEN_GLASS[1], perlin, noiseScale);
+    // The screens (and most of each frame) were exported facing into the monolith, so front-face culling
+    // dropped them and the rock showed through. Drawing both sides fixes it; three flips the normal on the
+    // back face, so they still light as if facing out.
+    frameMaterial.side = THREE.DoubleSide;
+    glassMaterial.side = THREE.DoubleSide;
     const pebbleMaterial = createPebbleMaterial(perlin, metalEnv, GLB_PEBBLE_COLOR, GLB_PEBBLE_UNIT);
+    const swordLook = (kind: SwordKind) => {
+      const [color, noise, stripes] = SWORD_LOOK[kind];
+      const sheen = SWORD_SHEEN[kind] || undefined;
+      return createNoiseMaterial(color, noise, perlin, noiseScale, undefined, undefined, stripes, undefined, sheen);
+    };
+    const swordMaterials: Record<SwordKind, THREE.Material> = {
+      blade: swordLook("blade"),
+      body: swordLook("body"),
+      fitting: swordLook("fitting"),
+      grip: swordLook("grip"),
+    };
+    const swordMaterial = (name: string) => {
+      const kind = swordKind(name);
+      return kind ? swordMaterials[kind] : undefined;
+    };
+    // The sword's circular guard was exported with its faces pointing inward; draw it from both sides.
+    swordMaterials.fitting.side = THREE.DoubleSide;
     const prefixMaterial = (name: string) =>
-      name.startsWith("sframe")
+      swordMaterial(name) ??
+      (name.startsWith("sframe")
         ? frameMaterial
         : name.startsWith("sdisplay")
           ? glassMaterial
           : isPebble(name)
             ? pebbleMaterial
-            : undefined;
+            : undefined);
     const siteMaterial = (part: SitePart) => {
       const [color, noise, stripes] = SITE_LOOK[part];
       return createNoiseMaterial(color, noise, perlin, noiseScale, undefined, undefined, stripes);
@@ -980,17 +1070,20 @@ const Rock = ({ closing, onClosed, ready, onLoaded }: RockProps & LoadProps) => 
       frameMaterial.dispose();
       glassMaterial.dispose();
       pebbleMaterial.dispose();
+      Object.values(swordMaterials).forEach((m) => m.dispose());
     };
   }, [scene, perlin, radius, edge, dpr, metalEnv]);
 
   const spinGroup = useMemo(() => groupMonolith(scene), [scene]);
   useMemo(() => groupSiteProps(scene), [scene]);
+  useMemo(() => plantSword(scene), [scene]);
   const spin = useRef<Spin>({ target: null, controls: null, sound: null, jam: null });
 
   useLayoutEffect(() => resetSpin(spinGroup), [spinGroup]);
 
   const [worksOpen, setWorksOpen] = useState(false);
-  const [selectedWork, setSelectedWork] = useState(0);
+  // The works text list used to choose this; until the screens show works, the board keeps the first one.
+  const selectedWork = 0;
   const syncWorks = () => setWorksOpen(facesWorks(spin.current.target));
 
   const sideboard = useMemo(() => {
@@ -1013,8 +1106,11 @@ const Rock = ({ closing, onClosed, ready, onLoaded }: RockProps & LoadProps) => 
     const mesh = scene.getObjectByName("Monolith");
     return mesh instanceof THREE.Mesh ? mesh : null;
   }, [scene]);
+  // Which sideboard item is selected; the view opens on About.
+  const [navIndex, setNavIndex] = useState(0);
   const onNavigate = (index: number) => {
     if (UNDER_CONSTRUCTION) return jamGear(spin.current);
+    setNavIndex(index);
     spinTo(spinGroup, spin.current, DEFAULT_SPIN + NAV_TURNS[index] * SPIN_STEP);
     syncWorks();
   };
@@ -1135,7 +1231,7 @@ const Rock = ({ closing, onClosed, ready, onLoaded }: RockProps & LoadProps) => 
         >
           <Grass root={scene} noiseMap={perlin} edge={edge} dpr={dpr} />
           <RockDecals root={scene} />
-          {sideboard && <SideboardNav board={sideboard} onSelect={onNavigate} />}
+          {sideboard && <SideboardNav board={sideboard} selected={navIndex} onSelect={onNavigate} />}
           {monolithMesh && <MonolithTitle monolith={monolithMesh} />}
           {monolithMesh && (
             <MonolithPebbles monolith={monolithMesh} noiseMap={perlin} envMap={metalEnv} />
@@ -1145,9 +1241,6 @@ const Rock = ({ closing, onClosed, ready, onLoaded }: RockProps & LoadProps) => 
           <Builder scene={scene} />
           {monolithMesh && <Sleeper monolith={monolithMesh} />}
           {ready && <Crane scene={scene} appearAt={reducedMotion ? 0 : BUILD_END} />}
-          {monolithMesh && (
-            <WorksList monolith={monolithMesh} selected={selectedWork} onSelect={setSelectedWork} />
-          )}
           {monolithMesh && (
             <WorkBoard
               scene={scene}
@@ -1163,14 +1256,24 @@ const Rock = ({ closing, onClosed, ready, onLoaded }: RockProps & LoadProps) => 
   );
 };
 
+// Frames only what's above ground: anything buried (the sword's tip, the bottoms of rocks) is hidden by the
+// landscape, so it mustn't push the camera back. The proxy is offset to the visible part's centre, since
+// <Center> centres the scene on its full box, buried parts included.
 const FramingProxy = () => {
   const scene = useRockScene();
-  const size = useMemo(
-    () => new THREE.Box3().setFromObject(scene).getSize(new THREE.Vector3()),
-    [scene],
-  );
+  const { size, offset } = useMemo(() => {
+    const full = new THREE.Box3().setFromObject(scene);
+    const landscape = scene.getObjectByName("Landscape");
+    const floor = landscape ? new THREE.Box3().setFromObject(landscape).min.y : full.min.y;
+    const visible = full.clone();
+    visible.min.y = Math.max(full.min.y, floor);
+    return {
+      size: visible.getSize(new THREE.Vector3()),
+      offset: visible.getCenter(new THREE.Vector3()).sub(full.getCenter(new THREE.Vector3())),
+    };
+  }, [scene]);
   return (
-    <mesh visible={false}>
+    <mesh visible={false} position={offset}>
       <boxGeometry args={[size.x, size.y, size.z]} />
     </mesh>
   );
