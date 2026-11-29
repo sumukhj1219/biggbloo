@@ -5,7 +5,6 @@ type SoundConfig = { src: string; volume: number; loop?: boolean; html5?: boolea
 const SOUNDS = {
   gear: { src: "/sounds/gear.wav", volume: 0.6 },
   crank: { src: "/sounds/crank.wav", volume: 0.6 },
-  cozyBg: { src: "/sounds/cozy-bg.mp3", volume: 0.12, loop: true, html5: true },
 } satisfies Record<string, SoundConfig>;
 
 export type SoundName = keyof typeof SOUNDS;
@@ -31,8 +30,6 @@ export const fadeOutSound = (name: SoundName, id: number, ms: number) => {
   sound.once("fade", () => sound.stop(id), id);
   sound.fade(sound.volume(id) as number, 0, ms, id);
 };
-
-export const soundVolume = (name: SoundName) => SOUNDS[name].volume;
 
 export const playSoundAfter = (name: SoundName, delay: number) => {
   let id: number | null = null;

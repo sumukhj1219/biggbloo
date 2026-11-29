@@ -35,7 +35,7 @@ import Sleeper from "./Sleeper";
 import { UNDER_CONSTRUCTION } from "@/lib/construction";
 import WorkBoard, { WORKBOARD, WORKBOARD_ARM } from "./WorkBoard";
 import { WORKS } from "@/lib/works";
-import { fadeOutSound, getSound, playSoundAfter, soundVolume } from "@/lib/sounds";
+import { fadeOutSound, getSound, playSoundAfter } from "@/lib/sounds";
 import {
   EDGE_FADE_PARS,
   edgeFadeFromLandscape,
@@ -221,8 +221,6 @@ const tween = (
 
 const CRANK_DELAY = 0.75;
 const CRANK_FADE_MS = 300;
-const BG_FADE_IN_MS = 2000;
-const BG_FADE_OUT_MS = 1200;
 
 const BUILD_EASE = [0.22, 1, 0.36, 1] as const;
 const PROPS_LEAD = UNDER_CONSTRUCTION ? 1.4 : 0;
@@ -861,28 +859,6 @@ const Rock = ({ closing, onClosed }: RockProps) => {
     getSound("gear");
   }, []);
 
-  const bgSound = useRef<number | null>(null);
-
-  useEffect(() => {
-    const bg = getSound("cozyBg");
-    let id: number | null = null;
-    const start = () => {
-      id = bg.play();
-      bg.fade(0, soundVolume("cozyBg"), BG_FADE_IN_MS, id);
-      bgSound.current = id;
-    };
-    if (bg.state() === "loaded") start();
-    else bg.once("load", start);
-    return () => {
-      bg.off("load", start);
-      bgSound.current = null;
-      if (id !== null) fadeOutSound("cozyBg", id, 0);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (closing && bgSound.current !== null) fadeOutSound("cozyBg", bgSound.current, BG_FADE_OUT_MS);
-  }, [closing]);
   const reducedMotion = useMemo(
     () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,
     [],
