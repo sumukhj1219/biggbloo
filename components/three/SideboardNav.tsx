@@ -8,10 +8,11 @@ import { Text } from "@react-three/drei";
 export const FONT_URL = "/fonts/AmaticSC-Bold.ttf";
 export const INK = "#f0dcba";
 export const INK_HOVER = "#fff6e6";
-const FONT_SIZE = 0.62;
-const LINE_GAP = 0.85;
+const FONT_SIZE = 0.56;
+const LINE_GAP = 0.72;
 
-export const NAV_ITEMS = ["Works", "Games", "Interests"];
+// Order matters: each item turns the monolith to the matching face (see NAV_TURNS in RockScene).
+export const NAV_ITEMS = ["About", "Works", "Games", "Interests"];
 
 type SideboardNavProps = {
   board: THREE.Mesh;
@@ -40,7 +41,7 @@ const SideboardNav = ({ board, onSelect }: SideboardNavProps) => {
           key={label}
           font={FONT_URL}
           fontSize={FONT_SIZE}
-          position={[0, (1 - i) * LINE_GAP, 0]}
+          position={[0, ((NAV_ITEMS.length - 1) / 2 - i) * LINE_GAP, 0]}
           anchorX="center"
           anchorY="middle"
           color={hovered === i ? INK_HOVER : INK}
@@ -57,33 +58,6 @@ const SideboardNav = ({ board, onSelect }: SideboardNavProps) => {
       ))}
     </group>,
     board,
-  );
-};
-
-const HINT_SIZE = 0.32;
-const HINT_LIFT = 0.24;
-
-export const FrameHint = ({ frame }: { frame: THREE.Mesh }) => {
-  const position = useMemo(() => {
-    frame.geometry.computeBoundingBox();
-    const box = frame.geometry.boundingBox!;
-    const center = box.getCenter(new THREE.Vector3());
-    return new THREE.Vector3(center.x, center.y + HINT_LIFT, box.max.z + 0.005);
-  }, [frame]);
-
-  return createPortal(
-    <Text
-      font={FONT_URL}
-      fontSize={HINT_SIZE}
-      position={position}
-      anchorX="center"
-      anchorY="middle"
-      color={INK}
-      userData={{ keepMaterial: true }}
-    >
-      Controls
-    </Text>,
-    frame,
   );
 };
 

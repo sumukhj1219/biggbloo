@@ -7,6 +7,7 @@ import { Text } from "@react-three/drei";
 import { FONT_URL, INK } from "./SideboardNav";
 
 export const PLANK_LABELS: Record<string, string> = {
+  "About-plank": "About",
   "Works-Plank": "Works",
   "Intrests-Plank": "Interests",
   "Games-Plank": "Games",

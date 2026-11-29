@@ -10,9 +10,17 @@ import { cn } from "@/lib/utils";
 import { amatic } from "@/lib/fonts";
 import { isMuted, setMuted } from "@/lib/sounds";
 import SelectFrame from "@/components/ui/SelectFrame";
-import DitherBackground from "@/components/ui/DitherBackground";
+import SceneLoader from "@/components/ui/SceneLoader";
 
 const MotionLink = motion.create(Link);
+
+// Black-dominant black and white for the 3D view: a filter that drops color, darkens and doubles contrast,
+// so mid-tones crush toward black and only highlights stay light, under a black night sky.
+// Set false to go back.
+const NOIR = true;
+const SKY = NOIR
+  ? "bg-linear-to-b from-black via-neutral-900 to-neutral-800 grayscale brightness-[0.7] contrast-[2]"
+  : "bg-linear-to-b from-sky-300 via-sky-100 to-white";
 
 const RockScene = dynamic(() => import("@/components/three/RockScene"), { ssr: false });
 
@@ -26,6 +34,10 @@ const Navbar = () => {
   const pathname = usePathname();
   const [magic, setMagic] = useState(false);
   const [closing, setClosing] = useState(false);
+  // The loader stays up until the scene has downloaded and compiled; only then does the build animation play.
+  const [loaded, setLoaded] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const onLoaded = useCallback(() => setLoaded(true), []);
   const [muted, setMutedState] = useState(isMuted);
   const toggleSound = () => {
     setMuted(!muted);
@@ -73,7 +85,11 @@ const Navbar = () => {
         </ul>
         <motion.button
           type="button"
-          onClick={() => setMagic(true)}
+          onClick={() => {
+            setLoaded(false);
+            setProgress(0);
+            setMagic(true);
+          }}
           aria-pressed={magic}
           initial="rest"
           animate="rest"
@@ -93,10 +109,18 @@ const Navbar = () => {
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-                className="fixed inset-0 z-50 bg-linear-to-b from-sky-300 via-sky-100 to-white"
+                className={cn("fixed inset-0 z-50", SKY)}
               >
-                <DitherBackground className="absolute inset-0 h-full w-full" />
-                <RockScene closing={closing} onClosed={finishClose} />
+                <RockScene
+                  closing={closing}
+                  onClosed={finishClose}
+                  ready={loaded}
+                  onLoaded={onLoaded}
+                  onProgress={setProgress}
+                />
+                <AnimatePresence>
+                  {!loaded && !closing && <SceneLoader key="loader" progress={progress} />}
+                </AnimatePresence>
                 <div
                   className={cn(
                     amatic.className,

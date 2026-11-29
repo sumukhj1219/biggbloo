@@ -3,7 +3,16 @@
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
-import { Bounds, Center, OrbitControls, useGLTF, useTexture } from "@react-three/drei";
+import {
+  Bounds,
+  Center,
+  OrbitControls,
+  SpotLight,
+  useDepthBuffer,
+  useGLTF,
+  useProgress,
+  useTexture,
+} from "@react-three/drei";
 import { EffectComposer } from "@react-three/postprocessing";
 import {
   animate,
@@ -11,13 +20,17 @@ import {
   type ValueAnimationTransition,
 } from "motion/react";
 import Cavity, { NO_CAVITY_LAYER } from "./CavityEffect";
+import FilmGrain from "./FilmGrain";
 import Grass, { GRASS_NAME } from "./Grass";
 import RockDecals, { DECAL_NAME } from "./RockDecals";
 import Wind from "./Wind";
-import SideboardNav, { FrameHint } from "./SideboardNav";
+import SideboardNav, { NAV_ITEMS } from "./SideboardNav";
 import MonolithTitle from "./MonolithTitle";
 import PlankLabels, { PLANK_LABELS } from "./PlankLabels";
 import WorksList from "./WorksList";
+import { FOOTBALL, useFootball } from "./Football";
+import MonolithPebbles, { createPebbleMaterial } from "./MonolithPebbles";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import Crane from "./Crane";
 import {
   CRANE,
@@ -44,10 +57,14 @@ import {
 } from "./edgeFade";
 
 const ROCK_URL = "/models/rock.glb";
+const SIDEBOARD = "Sideboard";
 const HIDDEN_PARTS = ["Frame001", "Gear001", "Hour", "Minute", "Seconds"];
 
 const useRockScene = () => {
   const { scene } = useGLTF(ROCK_URL);
+  // Blender suffixes duplicates (Sideboard.001 loads as "Sideboard001"); the rest of the scene keys off "Sideboard".
+  const board = scene.children.find((obj) => obj.name.startsWith(SIDEBOARD));
+  if (board) board.name = SIDEBOARD;
   HIDDEN_PARTS.forEach((name) => scene.getObjectByName(name)?.removeFromParent());
   if (!UNDER_CONSTRUCTION) {
     scene.children
@@ -72,11 +89,8 @@ const GRAIN_ALONG_PLANK = new THREE.Vector3(8, 8, 0.6);
 const BAMBOO: [color: string, grain: string] = ["#cfae5c", "#b38f42"];
 
 const WOOD_PARTS: Record<string, [color: string, grain: string, direction: THREE.Vector3]> = {
-  Frame: ["#d9a066", "#c98f57", GRAIN_ACROSS],
   Sideboard: ["#d9a066", "#c98f57", GRAIN_ALONG_WIDE],
   Holder: ["#8a5a34", "#7d502d", GRAIN_ALONG],
-  "Button-Left": ["#86634a", "#7b5a42", GRAIN_ACROSS],
-  "Button-Right": ["#86634a", "#7b5a42", GRAIN_ACROSS],
   ...Object.fromEntries(
     Object.keys(PLANK_LABELS).map((name) => [name, ["#8a5a34", "#7d502d", GRAIN_ALONG_PLANK]]),
   ),
@@ -126,8 +140,34 @@ const METAL_PARTS: Record<string, [color: string, noise: string]> = {
 
 const isPlank = (name: string) => name in PLANK_LABELS;
 
+// Blender duplicates come through as "sframe001", "pebble002", ... so these match by prefix.
+const isScreen = (name: string) => name.startsWith("sframe") || name.startsWith("sdisplay");
+const isPebble = (name: string) => name.startsWith("pebble");
+
+const SCREEN_FRAME: [color: string, grain: string] = ["#8a5a34", "#7d502d"];
+// Blank for now: works will play on these later.
+const SCREEN_GLASS: [color: string, noise: string] = ["#2c2832", "#38333f"];
+// The hand-placed GLB pebbles are ~0.2 units across; this scales their speckles to match the scattered ones.
+const GLB_PEBBLE_UNIT = 8;
+const GLB_PEBBLE_COLOR = "#3a3a40";
+const FOOTBALL_LOOK: [color: string, noise: string, patch: string] = ["#f4f0e6", "#ddd7ca", "#24211f"];
+
 const isRotorPart = (name: string) =>
   name === "Rotor" || name === "Gear" || name.startsWith("Worm");
+
+// A football's 12 black pentagons sit on the vertices of an icosahedron; a dark disc around each reads as one.
+const FOOTBALL_PATCHES_PARS = `
+uniform vec3 patchColor;
+float footballPatch(vec3 dir) {
+  const float g = 1.618034;
+  vec3 v[6];
+  v[0] = vec3(0.0, 1.0, g); v[1] = vec3(0.0, -1.0, g); v[2] = vec3(1.0, g, 0.0);
+  v[3] = vec3(-1.0, g, 0.0); v[4] = vec3(g, 0.0, 1.0); v[5] = vec3(-g, 0.0, 1.0);
+  float best = 0.0;
+  for (int i = 0; i < 6; i++) best = max(best, abs(dot(dir, normalize(v[i]))));
+  return step(0.95, best); // ~18° caps: about 30% of the ball, like a real one
+}
+`;
 
 const createNoiseMaterial = (
   color: string,
@@ -137,10 +177,11 @@ const createNoiseMaterial = (
   fade?: { edge: EdgeFade; dpr: number },
   grain?: THREE.Vector3,
   stripes?: Stripes,
+  patches?: string,
 ) => {
   const material = new THREE.MeshLambertMaterial({ color, flatShading: true });
   material.customProgramCacheKey = () =>
-    `noise${fade ? "-fade" : ""}${grain ? "-grain" : ""}${stripes ? "-stripes" : ""}`;
+    `noise${fade ? "-fade" : ""}${grain ? "-grain" : ""}${stripes ? "-stripes" : ""}${patches ? "-patches" : ""}`;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.noiseMap = { value: noiseMap };
     shader.uniforms.noiseColor = { value: new THREE.Color(noiseColor) };
@@ -152,6 +193,7 @@ const createNoiseMaterial = (
       shader.uniforms.stripeAxis = { value: stripes.axis };
       shader.uniforms.stripePeriod = { value: stripes.period };
     }
+    if (patches) shader.uniforms.patchColor = { value: new THREE.Color(patches) };
     if (fade) Object.assign(shader.uniforms, edgeFadeUniforms(fade.edge, fade.dpr));
 
     shader.vertexShader = shader.vertexShader
@@ -181,6 +223,7 @@ const createNoiseMaterial = (
         uniform float noiseScale;
         ${grain ? "uniform vec3 grainScale;" : ""}
         ${stripes ? "uniform vec3 stripeA; uniform vec3 stripeB; uniform vec3 stripeAxis; uniform float stripePeriod;" : ""}
+        ${patches ? FOOTBALL_PATCHES_PARS : ""}
         varying vec3 vNoisePos;
         ${fade ? EDGE_FADE_PARS : ""}`,
       )
@@ -201,7 +244,8 @@ const createNoiseMaterial = (
             ? `float band = step(0.5, fract(dot(vNoisePos, stripeAxis) / stripePeriod));
         diffuseColor.rgb = mix(stripeA, stripeB, band) * (1.0 - noise * 0.12);`
             : "diffuseColor.rgb = mix(diffuseColor.rgb, noiseColor, noise);"
-        }`,
+        }
+        ${patches ? "diffuseColor.rgb = mix(diffuseColor.rgb, patchColor * (1.0 - noise * 0.3), footballPatch(normalize(vNoisePos)));" : ""}`,
       );
   };
   return material;
@@ -230,8 +274,10 @@ const BUILD = {
   rotor: { delay: PROPS_LEAD + 0.6, stagger: 0.2, duration: 0.6 },
   monolith: { delay: PROPS_LEAD + 1.2, duration: 1.1 },
   smallRocks: { delay: PROPS_LEAD + 2.1, stagger: 0.1 },
-  switchBox: { delay: PROPS_LEAD + 2.5, stagger: 0.12 },
+  stand: { delay: PROPS_LEAD + 2.5, stagger: 0.12 },
   planks: { delay: PROPS_LEAD + 2.3, stagger: 0.12 },
+  screens: { delay: PROPS_LEAD + 2.4, stagger: 0.07 },
+  decor: { delay: PROPS_LEAD + 2.2, stagger: 0.08 },
   holderRocks: { delay: PROPS_LEAD + 2.9, stagger: 0.12, duration: 0.6 },
   grass: { delay: PROPS_LEAD + 3.5, duration: 0.9 },
 };
@@ -254,15 +300,21 @@ const groundClip = (root: THREE.Object3D, objects: THREE.Object3D[]) => {
   const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -groundY);
   const meshes: THREE.Mesh[] = [];
   objects.forEach((obj) => {
-    if (obj instanceof THREE.Mesh) meshes.push(obj);
-    else obj.traverse((child) => child instanceof THREE.Mesh && meshes.push(child));
+    if (obj instanceof THREE.Mesh) {
+      meshes.push(obj);
+      // Opt-in children (e.g. pebbles stuck to the monolith) rise and sink through the ground with it.
+      obj.traverse((child) => {
+        if (child !== obj && child instanceof THREE.Mesh && child.userData.clipWithParent) meshes.push(child);
+      });
+    } else obj.traverse((child) => child instanceof THREE.Mesh && meshes.push(child));
   });
   const materials = new Set(meshes.map((mesh) => mesh.material as THREE.Material));
   materials.forEach((m) => (m.clippingPlanes = [plane]));
   return () => materials.forEach((m) => (m.clippingPlanes = null));
 };
 
-const SWITCH_BOX = ["Holder", "Frame", "Button-Left", "Button-Right"];
+// The free-standing sideboard and the post it sits on.
+const STAND = ["Holder", SIDEBOARD];
 
 type BuildParts = {
   landscape?: THREE.Object3D;
@@ -270,8 +322,10 @@ type BuildParts = {
   monolith?: THREE.Object3D;
   smallRocks: THREE.Object3D[];
   holderRocks: THREE.Object3D[];
-  switchBox: THREE.Object3D[];
+  stand: THREE.Object3D[];
   planks: THREE.Object3D[];
+  screens: THREE.Object3D[];
+  decor: THREE.Object3D[];
   siteProps: THREE.Object3D[];
   grass?: THREE.Object3D;
 };
@@ -281,8 +335,10 @@ const findBuildParts = (scene: THREE.Object3D): BuildParts => {
     rotor: [],
     smallRocks: [],
     holderRocks: [],
-    switchBox: [],
+    stand: [],
     planks: [],
+    screens: [],
+    decor: [],
     siteProps: [],
   };
   scene.traverse((obj) => {
@@ -292,16 +348,18 @@ const findBuildParts = (scene: THREE.Object3D): BuildParts => {
     else if (obj.name === GRASS_NAME) parts.grass = obj;
     else if (obj.name.startsWith("small-rock")) parts.smallRocks.push(obj);
     else if (isPlank(obj.name)) parts.planks.push(obj);
+    else if (isScreen(obj.name)) parts.screens.push(obj);
+    else if (isPebble(obj.name) || obj.name === FOOTBALL) parts.decor.push(obj);
     else if (isSiteProp(obj.name) && obj.parent === scene) parts.siteProps.push(obj);
-    else if (obj.name.startsWith("holder-rock") || obj.name === "Sideboard") {
-      parts.holderRocks.push(obj);
-    }
+    else if (obj.name.startsWith("holder-rock")) parts.holderRocks.push(obj);
   });
   const order = (obj: THREE.Object3D) =>
     ROTOR_ORDER.findIndex((prefix) => obj.name.startsWith(prefix));
   parts.rotor.sort((a, b) => order(a) - order(b));
   parts.siteProps.sort((a, b) => propRank(a.name) - propRank(b.name));
-  parts.switchBox = SWITCH_BOX.map((name) => scene.getObjectByName(name)).filter(
+  // Top to bottom down the face; each frame shares its screen's origin, so they sort side by side.
+  parts.screens.sort((a, b) => b.position.y - a.position.y);
+  parts.stand = STAND.map((name) => scene.getObjectByName(name)).filter(
     (obj): obj is THREE.Object3D => obj !== undefined,
   );
   return parts;
@@ -313,8 +371,10 @@ const allParts = ({
   monolith,
   smallRocks,
   holderRocks,
-  switchBox,
+  stand,
   planks,
+  screens,
+  decor,
   siteProps,
   grass,
 }: BuildParts) =>
@@ -324,8 +384,10 @@ const allParts = ({
     monolith,
     ...smallRocks,
     ...holderRocks,
-    ...switchBox,
+    ...stand,
     ...planks,
+    ...screens,
+    ...decor,
     ...siteProps,
     grass,
   ].filter(
@@ -335,8 +397,6 @@ const allParts = ({
 const SPIN_GROUP = "MonolithGroup";
 const SPIN_STEP = Math.PI / 2;
 const DEFAULT_SPIN = -SPIN_STEP;
-const PRESS_DEPTH = 0.025;
-const BUTTON_SPIN: Record<string, number> = { "Button-Left": -1, "Button-Right": 1 };
 
 const groupMonolith = (scene: THREE.Object3D) => {
   const existing = scene.getObjectByName(SPIN_GROUP);
@@ -348,9 +408,10 @@ const groupMonolith = (scene: THREE.Object3D) => {
     (obj) =>
       obj.name === "Monolith" ||
       isRotorPart(obj.name) ||
-      obj.name === "Sideboard" ||
       obj.name.startsWith("holder-rock") ||
       isPlank(obj.name) ||
+      isScreen(obj.name) ||
+      isPebble(obj.name) ||
       obj.name === WORKBOARD ||
       obj.name === WORKBOARD_ARM,
   );
@@ -394,9 +455,11 @@ const resetSpin = (group: THREE.Object3D) => {
   group.rotation.y = DEFAULT_SPIN;
 };
 
-const NAV_TURNS = [1, 2, 3];
+// Quarter turns from the default spin for each NAV_ITEMS entry: About faces the camera at rest, then Works,
+// Games and Interests are one, two and three quarter turns on.
+const NAV_TURNS = [0, 1, 2, 3];
 const TURN = Math.PI * 2;
-const WORKS_SPIN = DEFAULT_SPIN + NAV_TURNS[0] * SPIN_STEP;
+const WORKS_SPIN = DEFAULT_SPIN + NAV_TURNS[NAV_ITEMS.indexOf("Works")] * SPIN_STEP;
 
 const facesWorks = (angle: number | null) =>
   angle !== null && Math.abs(angle - WORKS_SPIN - TURN * Math.round((angle - WORKS_SPIN) / TURN)) < 0.1;
@@ -404,11 +467,6 @@ const facesWorks = (angle: number | null) =>
 const spinTo = (group: THREE.Object3D, spin: Spin, angle: number) => {
   const current = spin.target ?? group.rotation.y;
   animateSpin(group, spin, angle + TURN * Math.round((current - angle) / TURN));
-};
-
-const snapSpin = (group: THREE.Object3D, spin: Spin, dir: number) => {
-  const current = spin.target ?? Math.round(group.rotation.y / SPIN_STEP) * SPIN_STEP;
-  animateSpin(group, spin, current + dir * SPIN_STEP);
 };
 
 const animateSpin = (group: THREE.Object3D, spin: Spin, target: number) => {
@@ -425,13 +483,6 @@ const animateSpin = (group: THREE.Object3D, spin: Spin, target: number) => {
   controls.finished.then(() => {
     if (spin.controls === controls) stopGear(spin);
   });
-};
-
-const pressButton = (button: THREE.Object3D, frame: THREE.Object3D | undefined, down: boolean) => {
-  const rest = (button.userData.rest ??= button.position.clone()) as THREE.Vector3;
-  const target = rest.clone();
-  if (down && frame) target.z += Math.sign(frame.position.z - rest.z) * PRESS_DEPTH;
-  return tween(button.position, { x: target.x, y: target.y, z: target.z }, { duration: 0.12 });
 };
 
 const playBuild = (parts: BuildParts, root: THREE.Object3D) => {
@@ -454,8 +505,10 @@ const playBuild = (parts: BuildParts, root: THREE.Object3D) => {
     monolith,
     smallRocks,
     holderRocks,
-    switchBox,
+    stand,
     planks,
+    screens,
+    decor,
     siteProps,
     grass,
   } = parts;
@@ -531,8 +584,15 @@ const playBuild = (parts: BuildParts, root: THREE.Object3D) => {
         tween(obj.scale, { x, y, z }, { type: "spring", bounce: 0.4, duration: 0.6, delay }),
       );
     });
-  pop(switchBox, BUILD.switchBox);
+  pop(stand, BUILD.stand);
   pop(planks, BUILD.planks);
+  pop(decor, BUILD.decor);
+  // A screen and its frame pop as one: same slot, same delay.
+  let slot = -1;
+  screens.forEach((obj, i) => {
+    if (i === 0 || Math.abs(obj.position.y - screens[i - 1].position.y) > 1e-3) slot++;
+    pop([obj], { delay: BUILD.screens.delay + slot * BUILD.screens.stagger, stagger: 0 });
+  });
   if (grass) {
     grass.scale.y = 0;
     reveal(grass, BUILD.grass.delay);
@@ -565,8 +625,10 @@ const TEARDOWN = {
   siteProps: { delay: 0, stagger: 0.1, duration: 0.6 },
   grass: { delay: PROPS_TAIL, duration: 0.5 },
   holderRocks: { delay: PROPS_TAIL + 0.3, stagger: 0.08, duration: 0.45 },
-  switchBox: { delay: PROPS_TAIL + 0.55, stagger: 0.08, duration: 0.3 },
+  stand: { delay: PROPS_TAIL + 0.55, stagger: 0.08, duration: 0.3 },
   planks: { delay: PROPS_TAIL + 0.2, stagger: 0.08, duration: 0.3 },
+  screens: { delay: PROPS_TAIL + 0.1, stagger: 0.03, duration: 0.25 },
+  decor: { delay: PROPS_TAIL + 0.5, stagger: 0.06, duration: 0.3 },
   smallRocks: { delay: PROPS_TAIL + 0.75, stagger: 0.06, duration: 0.3 },
   monolith: { delay: PROPS_TAIL + 1.2, duration: 0.8 },
   rotor: { delay: PROPS_TAIL + 1.9, stagger: 0.12, duration: 0.45 },
@@ -593,8 +655,10 @@ const playTeardown = (
     monolith,
     smallRocks,
     holderRocks,
-    switchBox,
+    stand,
     planks,
+    screens,
+    decor,
     siteProps,
     grass,
   } = parts;
@@ -617,7 +681,9 @@ const playTeardown = (
       hideAfter(obj, tween(obj.scale, { x: 0, y: 0, z: 0 }, { ...ease, duration: step.duration, delay }));
     });
   shrink(planks, TEARDOWN.planks);
-  shrink(switchBox, TEARDOWN.switchBox);
+  shrink(screens, TEARDOWN.screens);
+  shrink(decor, TEARDOWN.decor);
+  shrink(stand, TEARDOWN.stand);
   shrink(smallRocks, TEARDOWN.smallRocks);
   const unclip = groundClip(root, [...siteProps, ...(monolith ? [...rotor, monolith] : rotor)]);
   const stopCrank = playSoundAfter("crank", CRANK_DELAY);
@@ -684,14 +750,131 @@ const CameraLight = ({ radius }: { radius: number }) => {
   });
 
   return (
-    <directionalLight ref={ref} castShadow intensity={2.2} shadow-mapSize={[2048, 2048]} />
+    <directionalLight ref={ref} castShadow intensity={0.9} shadow-mapSize={[2048, 2048]} />
+  );
+};
+
+// Up high to the left and a little toward the camera, far enough out that the source sits above the frame:
+// the beam enters from the dark sky at its brightest and fades out just past the monolith.
+const SPOT_OFFSET = new THREE.Vector3(-0.55, 1, 0.45).multiplyScalar(1.6);
+const SPOT_ANGLE = 0.22;
+
+const SPOT_INTENSITY = 4.2;
+const SPOT_HAZE = 0.35;
+const SPOT_REVEAL = { duration: 2.6, ease: [0.4, 0, 0.2, 1] } as const;
+const SPOT_HIDE = { duration: 0.5, ease: "easeIn" } as const;
+
+type SpotlightProps = {
+  monolith: THREE.Object3D;
+  radius: number;
+  /** Turn on (after `delay` seconds) or off. */
+  show: boolean;
+  delay: number;
+};
+
+/**
+ * A shaft of light falling on the monolith: a real spotlight (lit pool, shadows) plus a visible cone.
+ * It arrives last: the beam grows down out of the sky while the light on the stone fades up, top first.
+ */
+const MonolithSpotlight = ({ monolith, radius, show, delay }: SpotlightProps) => {
+  const ref = useRef<THREE.SpotLight>(null);
+  const reach = SPOT_OFFSET.length() * radius;
+  const distance = reach * 1.35;
+  const reveal = useRef({ value: 0, controls: null as AnimationPlaybackControls | null });
+
+  useEffect(() => {
+    const r = reveal.current;
+    r.controls?.stop();
+    r.controls = animate(r.value, show ? 1 : 0, {
+      ...(show ? { ...SPOT_REVEAL, delay } : SPOT_HIDE),
+      onUpdate: (v) => (r.value = v),
+    });
+    return () => r.controls?.stop();
+  }, [show, delay]);
+  // Lets the haze fade softly where it meets the stone and the ground instead of slicing through them.
+  const depthBuffer = useDepthBuffer({ size: 256 });
+
+  useLayoutEffect(() => {
+    const light = ref.current;
+    if (!light) return;
+    light.shadow.bias = -0.0005;
+    light.shadow.normalBias = radius * 0.005;
+    // The cone is see-through haze, not a surface: keep it out of the cavity outline pass.
+    light.traverse((obj) => obj !== light && obj.layers.set(NO_CAVITY_LAYER));
+  }, [radius]);
+
+  useFrame(() => {
+    const light = ref.current;
+    if (!light) return;
+    monolith.getWorldPosition(light.target.position);
+    light.target.updateMatrixWorld();
+    light.position.copy(light.target.position).addScaledVector(SPOT_OFFSET, radius);
+
+    // Set every frame, so a re-render's props can't snap it back to fully on.
+    // Never toggles `visible`: a change in light count recompiles every lit material (a stall right as it
+    // appears). At zero intensity it's simply dark, and its shaders were compiled with everything else.
+    const p = reveal.current.value;
+    light.intensity = SPOT_INTENSITY * THREE.MathUtils.smoothstep(p, 0.15, 0.85);
+    // The lit range sweeps down from the source, so the stone lights up top first.
+    light.distance = THREE.MathUtils.lerp(reach * 0.55, distance, p);
+    light.traverse((obj) => {
+      const uniforms = (obj as THREE.Mesh).material instanceof THREE.ShaderMaterial
+        ? ((obj as THREE.Mesh).material as THREE.ShaderMaterial).uniforms
+        : null;
+      if (!uniforms?.attenuation) return;
+      // The haze is brightest at the source and fades over `attenuation`: growing it extends the beam down.
+      uniforms.attenuation.value = Math.max(1e-3, reach * 1.25 * p);
+      uniforms.opacity.value = SPOT_HAZE * Math.min(1, p * 1.6);
+    });
+  });
+
+  return (
+    <SpotLight
+      ref={ref}
+      castShadow
+      shadow-mapSize={[1024, 1024]}
+      color="#fff6e8"
+      intensity={0}
+      decay={0}
+      angle={SPOT_ANGLE}
+      penumbra={0.7}
+      distance={distance}
+      depthBuffer={depthBuffer}
+      attenuation={reach * 1.25}
+      anglePower={6}
+      opacity={0}
+      radiusTop={radius * 0.04}
+      radiusBottom={Math.tan(SPOT_ANGLE) * distance}
+    />
   );
 };
 
 type RockProps = { closing: boolean; onClosed: () => void };
+type LoadProps = {
+  /** Hold the build animation until the page has taken its loader down. */
+  ready: boolean;
+  /** Everything is downloaded and its shaders compiled, so the first frames won't stall. */
+  onLoaded: () => void;
+};
 
-const Rock = ({ closing, onClosed }: RockProps) => {
+const Rock = ({ closing, onClosed, ready, onLoaded }: RockProps & LoadProps) => {
   const scene = useRockScene();
+  const gl = useThree((state) => state.gl);
+  const camera = useThree((state) => state.camera);
+  // A studio-like reflection map for the metal pebbles only; the rest of the scene doesn't use it.
+  const metalEnv = useMemo(() => {
+    const pmrem = new THREE.PMREMGenerator(gl);
+    const room = new RoomEnvironment();
+    const texture = pmrem.fromScene(room, 0.04).texture;
+    room.dispose();
+    pmrem.dispose();
+    return texture;
+  }, [gl]);
+  useEffect(() => () => metalEnv.dispose(), [metalEnv]);
+  const loaded = useRef(onLoaded);
+  useLayoutEffect(() => {
+    loaded.current = onLoaded;
+  });
   const perlin = useTexture(PERLIN_URL, (tex) => {
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   });
@@ -728,7 +911,38 @@ const Rock = ({ closing, onClosed }: RockProps) => {
         createNoiseMaterial(color, noise, perlin, noiseScale),
       ]),
       [WORKBOARD_ARM, createNoiseMaterial(ROCK_COLOR, ROCK_NOISE_COLOR, perlin, noiseScale)],
+      [
+        FOOTBALL,
+        createNoiseMaterial(
+          FOOTBALL_LOOK[0],
+          FOOTBALL_LOOK[1],
+          perlin,
+          noiseScale,
+          undefined,
+          undefined,
+          undefined,
+          FOOTBALL_LOOK[2],
+        ),
+      ],
     ]);
+    const frameMaterial = createNoiseMaterial(
+      SCREEN_FRAME[0],
+      SCREEN_FRAME[1],
+      perlin,
+      noiseScale,
+      undefined,
+      GRAIN_ACROSS,
+    );
+    const glassMaterial = createNoiseMaterial(SCREEN_GLASS[0], SCREEN_GLASS[1], perlin, noiseScale);
+    const pebbleMaterial = createPebbleMaterial(perlin, metalEnv, GLB_PEBBLE_COLOR, GLB_PEBBLE_UNIT);
+    const prefixMaterial = (name: string) =>
+      name.startsWith("sframe")
+        ? frameMaterial
+        : name.startsWith("sdisplay")
+          ? glassMaterial
+          : isPebble(name)
+            ? pebbleMaterial
+            : undefined;
     const siteMaterial = (part: SitePart) => {
       const [color, noise, stripes] = SITE_LOOK[part];
       return createNoiseMaterial(color, noise, perlin, noiseScale, undefined, undefined, stripes);
@@ -760,6 +974,7 @@ const Rock = ({ closing, onClosed }: RockProps) => {
           obj.name === "Landscape"
             ? landscapeMaterial
             : (partMaterials[obj.name] ??
+              prefixMaterial(obj.name) ??
               (site ? siteMaterials[site] : isBamboo(obj.name) ? bambooMaterial : material));
         obj.castShadow = true;
         obj.receiveShadow = true;
@@ -772,8 +987,11 @@ const Rock = ({ closing, onClosed }: RockProps) => {
       Object.values(partMaterials).forEach((m) => m.dispose());
       Object.values(siteMaterials).forEach((m) => m.dispose());
       bambooMaterial.dispose();
+      frameMaterial.dispose();
+      glassMaterial.dispose();
+      pebbleMaterial.dispose();
     };
-  }, [scene, perlin, radius, edge, dpr]);
+  }, [scene, perlin, radius, edge, dpr, metalEnv]);
 
   const spinGroup = useMemo(() => groupMonolith(scene), [scene]);
   useMemo(() => groupSiteProps(scene), [scene]);
@@ -786,13 +1004,21 @@ const Rock = ({ closing, onClosed }: RockProps) => {
   const syncWorks = () => setWorksOpen(facesWorks(spin.current.target));
 
   const sideboard = useMemo(() => {
-    const board = scene.getObjectByName("Sideboard");
+    const board = scene.getObjectByName(SIDEBOARD);
     return board instanceof THREE.Mesh ? board : null;
   }, [scene]);
-  const frame = useMemo(() => {
-    const mesh = scene.getObjectByName("Frame");
-    return mesh instanceof THREE.Mesh ? mesh : null;
-  }, [scene]);
+  const kick = useFootball(scene, ready && !closing);
+  const onBallClick = (e: ThreeEvent<MouseEvent>) => {
+    if (e.object.name !== FOOTBALL) return;
+    e.stopPropagation();
+    kick(scene.worldToLocal(e.point.clone()));
+  };
+  const onBallHover = (over: boolean) => (e: ThreeEvent<PointerEvent>) => {
+    if (e.object.name !== FOOTBALL) return;
+    document.body.style.cursor = over ? "pointer" : "";
+  };
+  useEffect(() => () => void (document.body.style.cursor = ""), []);
+
   const monolithMesh = useMemo(() => {
     const mesh = scene.getObjectByName("Monolith");
     return mesh instanceof THREE.Mesh ? mesh : null;
@@ -812,40 +1038,6 @@ const Rock = ({ closing, onClosed }: RockProps) => {
     };
   }, []);
 
-  useEffect(() => {
-    const release = () => {
-      SWITCH_BOX.forEach((name) => {
-        const button = scene.getObjectByName(name);
-        if (button && name in BUTTON_SPIN && button.userData.rest) pressButton(button, undefined, false);
-      });
-    };
-    window.addEventListener("pointerup", release);
-    window.addEventListener("pointercancel", release);
-    return () => {
-      window.removeEventListener("pointerup", release);
-      window.removeEventListener("pointercancel", release);
-      document.body.style.cursor = "";
-    };
-  }, [scene]);
-
-  const onPointerDown = (e: ThreeEvent<PointerEvent>) => {
-    const dir = BUTTON_SPIN[e.object.name];
-    if (dir === undefined) return;
-    e.stopPropagation();
-    if (UNDER_CONSTRUCTION) jamGear(spin.current);
-    else {
-      snapSpin(spinGroup, spin.current, dir);
-      syncWorks();
-    }
-    pressButton(e.object, scene.getObjectByName("Frame"), true);
-  };
-  const onPointerOver = (e: ThreeEvent<PointerEvent>) => {
-    if (e.object.name in BUTTON_SPIN) document.body.style.cursor = "pointer";
-  };
-  const onPointerOut = (e: ThreeEvent<PointerEvent>) => {
-    if (e.object.name in BUTTON_SPIN) document.body.style.cursor = "";
-  };
-
   useLayoutEffect(() => {
     const objects = allParts(findBuildParts(scene));
     objects.forEach((obj) => (obj.visible = false));
@@ -864,7 +1056,27 @@ const Rock = ({ closing, onClosed }: RockProps) => {
     [],
   );
 
+  // Build parts start hidden, and three only compiles what's visible, so show them for the compile call.
   useEffect(() => {
+    let cancelled = false;
+    let frame = 0;
+    const hidden = allParts(findBuildParts(scene)).filter((obj) => !obj.visible);
+    hidden.forEach((obj) => (obj.visible = true));
+    const compiled = gl.compileAsync(scene, camera);
+    hidden.forEach((obj) => (obj.visible = false));
+    compiled
+      .catch(() => undefined)
+      .then(() => {
+        if (!cancelled) frame = requestAnimationFrame(() => loaded.current());
+      });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+    };
+  }, [gl, camera, scene]);
+
+  useEffect(() => {
+    if (!ready) return;
     const parts = findBuildParts(scene);
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       allParts(parts).forEach((obj) => (obj.visible = true));
@@ -876,7 +1088,7 @@ const Rock = ({ closing, onClosed }: RockProps) => {
       build.current = null;
       current.restore();
     };
-  }, [scene]);
+  }, [scene, ready]);
 
   useEffect(() => {
     if (!closing) return;
@@ -891,25 +1103,36 @@ const Rock = ({ closing, onClosed }: RockProps) => {
 
   return (
     <>
-      <hemisphereLight args={["#f59587", "#ffbd8a", 1.6]} />
+      {/* Low fill on purpose: anything the spotlight doesn't reach falls off toward black. */}
+      <hemisphereLight args={["#f59587", "#ffbd8a", 0.35]} />
       <CameraLight radius={radius} />
+      {monolithMesh && (
+        <MonolithSpotlight
+          monolith={monolithMesh}
+          radius={radius}
+          show={ready && !closing}
+          delay={reducedMotion ? 0 : BUILD_END}
+        />
+      )}
       <Center rotateY={Math.PI}>
         <primitive
           object={scene}
-          onPointerDown={onPointerDown}
-          onPointerOver={onPointerOver}
-          onPointerOut={onPointerOut}
+          onClick={onBallClick}
+          onPointerOver={onBallHover(true)}
+          onPointerOut={onBallHover(false)}
         >
           <Grass root={scene} noiseMap={perlin} edge={edge} dpr={dpr} />
           <RockDecals root={scene} />
           {sideboard && <SideboardNav board={sideboard} onSelect={onNavigate} />}
-          {frame && <FrameHint frame={frame} />}
           {monolithMesh && <MonolithTitle monolith={monolithMesh} />}
+          {monolithMesh && (
+            <MonolithPebbles monolith={monolithMesh} noiseMap={perlin} envMap={metalEnv} />
+          )}
           {monolithMesh && <PlankLabels scene={scene} monolith={monolithMesh} />}
           <Scaffold scene={scene} />
           <Builder scene={scene} />
           {monolithMesh && <Sleeper monolith={monolithMesh} />}
-          <Crane scene={scene} appearAt={reducedMotion ? 0 : BUILD_END} />
+          {ready && <Crane scene={scene} appearAt={reducedMotion ? 0 : BUILD_END} />}
           {monolithMesh && (
             <WorksList monolith={monolithMesh} selected={selectedWork} onSelect={setSelectedWork} />
           )}
@@ -923,7 +1146,7 @@ const Rock = ({ closing, onClosed }: RockProps) => {
           )}
         </primitive>
       </Center>
-      {!reducedMotion && !closing && <Wind delay={BUILD.grass.delay + BUILD.grass.duration} />}
+      {ready && !reducedMotion && !closing && <Wind delay={BUILD.grass.delay + BUILD.grass.duration} />}
     </>
   );
 };
@@ -961,24 +1184,43 @@ const CloseWhileLoading = ({ closing, onClosed }: RockProps) => {
   return null;
 };
 
-const RockScene = ({ closing = false, onClosed = () => {} }: Partial<RockProps>) => (
-  <Canvas
-    shadows
-    camera={{ position: [0, 0, 5], fov: 30 }}
-    dpr={[1, 2]}
-    onCreated={({ gl }) => {
-      gl.localClippingEnabled = true;
-    }}
-  >
-    <Suspense fallback={<CloseWhileLoading closing={closing} onClosed={onClosed} />}>
-      <Framing />
-      <Rock closing={closing} onClosed={onClosed} />
-    </Suspense>
-    <OrbitControls enablePan={false} enableZoom={false} enableRotate={false} makeDefault />
-    <EffectComposer enableNormalPass multisampling={4}>
-      <Cavity ridgeColor="#913a60" />
-    </EffectComposer>
-  </Canvas>
+// Reports download progress (0-100) of everything three's loaders fetch.
+const ProgressReporter = ({ onProgress }: { onProgress: (progress: number) => void }) => {
+  const progress = useProgress((state) => state.progress);
+  useEffect(() => onProgress(progress), [progress, onProgress]);
+  return null;
+};
+
+type RockSceneProps = Partial<RockProps> & LoadProps & { onProgress?: (progress: number) => void };
+
+const RockScene = ({
+  closing = false,
+  onClosed = () => {},
+  ready,
+  onLoaded,
+  onProgress,
+}: RockSceneProps) => (
+  <>
+    {onProgress && <ProgressReporter onProgress={onProgress} />}
+    <Canvas
+      shadows
+      camera={{ position: [0, 0, 5], fov: 30 }}
+      dpr={[1, 2]}
+      onCreated={({ gl }) => {
+        gl.localClippingEnabled = true;
+      }}
+    >
+      <Suspense fallback={<CloseWhileLoading closing={closing} onClosed={onClosed} />}>
+        <Framing />
+        <Rock closing={closing} onClosed={onClosed} ready={ready} onLoaded={onLoaded} />
+      </Suspense>
+      <OrbitControls enablePan={false} enableZoom={false} enableRotate={false} makeDefault />
+      <EffectComposer enableNormalPass multisampling={4}>
+        <Cavity ridgeColor="#913a60" />
+        <FilmGrain />
+      </EffectComposer>
+    </Canvas>
+  </>
 );
 
 useGLTF.preload(ROCK_URL);
