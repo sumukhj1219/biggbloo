@@ -48,7 +48,7 @@ import Sleeper from "./Sleeper";
 import { UNDER_CONSTRUCTION } from "@/lib/construction";
 import WorkBoard, { WORKBOARD, WORKBOARD_ARM } from "./WorkBoard";
 import { WORKS } from "@/lib/works";
-import { fadeOutSound, getSound, playSoundAfter } from "@/lib/sounds";
+import { fadeOutSound, getSound, soundVolume } from "@/lib/sounds";
 import {
   EDGE_FADE_PARS,
   edgeFadeFromLandscape,
@@ -263,8 +263,8 @@ const tween = (
   return animate(0, 1, { ...options, onUpdate: (t) => vector.lerpVectors(from, target, t) });
 };
 
-const CRANK_DELAY = 0.75;
-const CRANK_FADE_MS = 300;
+const CHAINS_FADE_IN_MS = 2500;
+const CHAINS_FADE_OUT_MS = 1000;
 
 const BUILD_EASE = [0.22, 1, 0.36, 1] as const;
 const PROPS_LEAD = UNDER_CONSTRUCTION ? 1.4 : 0;
@@ -429,14 +429,14 @@ type Spin = {
 const GEAR_FADE_MS = 250;
 
 const startGear = (spin: Spin) => {
-  const gear = getSound("gear");
+  const gear = getSound("metal");
   if (spin.sound !== null) gear.stop(spin.sound);
   spin.sound = gear.play();
 };
 
 const stopGear = (spin: Spin, fade = GEAR_FADE_MS) => {
   if (spin.sound === null) return;
-  fadeOutSound("gear", spin.sound, fade);
+  fadeOutSound("metal", spin.sound, fade);
   spin.sound = null;
 };
 
@@ -519,7 +519,6 @@ const playBuild = (parts: BuildParts, root: THREE.Object3D) => {
     controls.push(tween(landscape.position, { y }, { ...ease, ...BUILD.landscape }));
   }
 
-  const stopCrank = playSoundAfter("crank", CRANK_DELAY);
   const unclipProps = groundClip(root, siteProps);
   const propRises = siteProps.map((prop, i) => {
     const y = prop.position.y;
@@ -551,10 +550,7 @@ const playBuild = (parts: BuildParts, root: THREE.Object3D) => {
     controls.push(rise);
     return rise.finished;
   });
-  Promise.all(rises).then(() => {
-    unclipUnderground();
-    stopCrank(CRANK_FADE_MS);
-  });
+  Promise.all(rises).then(unclipUnderground);
   smallRocks.forEach((rock, i) => {
     const { x, y, z } = rock.scale;
     const delay = BUILD.smallRocks.delay + i * BUILD.smallRocks.stagger;
@@ -602,7 +598,6 @@ const playBuild = (parts: BuildParts, root: THREE.Object3D) => {
   const stop = () => {
     timers.forEach((t) => window.clearTimeout(t));
     controls.forEach((c) => c.stop());
-    stopCrank(0);
   };
   const restore = () => {
     stop();
@@ -686,13 +681,10 @@ const playTeardown = (
   shrink(stand, TEARDOWN.stand);
   shrink(smallRocks, TEARDOWN.smallRocks);
   const unclip = groundClip(root, [...siteProps, ...(monolith ? [...rotor, monolith] : rotor)]);
-  const stopCrank = playSoundAfter("crank", CRANK_DELAY);
-  const sinks: Promise<unknown>[] = [];
   const sink = (obj: THREE.Object3D, step: { delay: number; duration: number }) => {
     const home = homeOf(obj).y;
     const c = tween(obj.position, { y: home - sinkDepth(obj, home) }, { ...ease, ...step });
     hideAfter(obj, c);
-    sinks.push(c.finished);
   };
   siteProps.forEach((prop, i) =>
     sink(prop, {
@@ -715,12 +707,10 @@ const playTeardown = (
   }
 
   let cancelled = false;
-  Promise.all(sinks).then(() => !cancelled && stopCrank(CRANK_FADE_MS));
   Promise.all(controls.map((c) => c.finished)).then(() => !cancelled && onDone());
   return () => {
     cancelled = true;
     controls.forEach((c) => c.stop());
-    stopCrank(0);
     unclip();
   };
 };
@@ -1047,9 +1037,31 @@ const Rock = ({ closing, onClosed, ready, onLoaded }: RockProps & LoadProps) => 
   const build = useRef<Build | null>(null);
 
   useEffect(() => {
-    getSound("crank");
-    getSound("gear");
+    getSound("metal");
   }, []);
+
+  // Background chains: fade in once the scene is showing, fade out as it closes.
+  const chains = useRef<number | null>(null);
+  useEffect(() => {
+    if (!ready) return;
+    const sound = getSound("chains");
+    let id: number | null = null;
+    const start = () => {
+      id = sound.play();
+      sound.fade(0, soundVolume("chains"), CHAINS_FADE_IN_MS, id);
+      chains.current = id;
+    };
+    if (sound.state() === "loaded") start();
+    else sound.once("load", start);
+    return () => {
+      sound.off("load", start);
+      chains.current = null;
+      if (id !== null) fadeOutSound("chains", id, 0);
+    };
+  }, [ready]);
+  useEffect(() => {
+    if (closing && chains.current !== null) fadeOutSound("chains", chains.current, CHAINS_FADE_OUT_MS);
+  }, [closing]);
 
   const reducedMotion = useMemo(
     () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,

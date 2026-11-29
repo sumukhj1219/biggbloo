@@ -2,9 +2,12 @@ import { Howl, Howler } from "howler";
 
 type SoundConfig = { src: string; volume: number; loop?: boolean; html5?: boolean };
 
+// Only the 3D view uses these.
 const SOUNDS = {
-  gear: { src: "/sounds/gear.wav", volume: 0.6 },
-  crank: { src: "/sounds/crank.wav", volume: 0.6 },
+  // Plays while the monolith turns after a sideboard click.
+  metal: { src: "/sounds/moving-metal.mp3", volume: 0.6 },
+  // Loops for as long as the 3D view is open; streamed since it's long.
+  chains: { src: "/sounds/background-chains.mp3", volume: 0.3, loop: true, html5: true },
 } satisfies Record<string, SoundConfig>;
 
 export type SoundName = keyof typeof SOUNDS;
@@ -31,15 +34,7 @@ export const fadeOutSound = (name: SoundName, id: number, ms: number) => {
   sound.fade(sound.volume(id) as number, 0, ms, id);
 };
 
-export const playSoundAfter = (name: SoundName, delay: number) => {
-  let id: number | null = null;
-  const timer = window.setTimeout(() => (id = getSound(name).play()), delay * 1000);
-  return (fadeMs: number) => {
-    window.clearTimeout(timer);
-    if (id !== null) fadeOutSound(name, id, fadeMs);
-    id = null;
-  };
-};
+export const soundVolume = (name: SoundName) => SOUNDS[name].volume;
 
 let muted = false;
 
