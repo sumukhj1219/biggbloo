@@ -3,7 +3,7 @@
 import { useEffect, useMemo } from "react";
 import { useThree } from "@react-three/fiber";
 import { Uniform } from "three";
-import { BlendFunction, Effect } from "postprocessing";
+import { BlendFunction, Effect, EffectAttribute } from "postprocessing";
 
 // Grain is a black/white speckle layer composited over each pixel with "normal" blending, alpha included, so it
 // also lands on the transparent background where the sky (a separate layer behind the canvas) shows through.
@@ -42,6 +42,8 @@ class FilmGrainImpl extends Effect {
   constructor({ intensity = 0.09, size = 1.25 }: FilmGrainOptions = {}) {
     super("FilmGrainEffect", fragmentShader, {
       blendFunction: BlendFunction.SRC,
+      // Depth isn't used: the pass runs depth-reading effects first, and the grain must come before Noir.
+      attributes: EffectAttribute.DEPTH,
       uniforms: new Map<string, Uniform>([
         ["intensity", new Uniform(intensity)],
         ["grainSize", new Uniform(size)],

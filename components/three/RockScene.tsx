@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
+import { Canvas, createPortal, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import {
   Bounds,
   Center,
@@ -21,6 +21,7 @@ import {
 } from "motion/react";
 import Cavity, { NO_CAVITY_LAYER } from "./CavityEffect";
 import FilmGrain from "./FilmGrain";
+import Noir from "./Noir";
 import Grass, { GRASS_NAME } from "./Grass";
 import RockDecals, { DECAL_NAME } from "./RockDecals";
 import Wind from "./Wind";
@@ -30,6 +31,7 @@ import PlankLabels, { PLANK_LABELS } from "./PlankLabels";
 import { FOOTBALL, useFootball } from "./Football";
 import MonolithPebbles, { createPebbleMaterial } from "./MonolithPebbles";
 import { isSwordPart, swordKind, type SwordKind } from "./swordMaterials";
+import { TV_LIGHT_COLOR, createTvMaterials, isTvPart, tvKind, tvRank } from "./tv";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import Crane from "./Crane";
 import {
@@ -149,21 +151,6 @@ const isPebble = (name: string) => name.startsWith("pebble");
 // fittings matching the gear, and the grip in plank brown wound with diagonal bands (the barricades'
 // stripe style), so it reads as part of the same world.
 const STEEL: [color: string, noise: string] = ["#8d939e", "#7f8590"];
-// How far to drive the sword into the ground along its own length. As exported its tip hovers just
-// above the ground; 1.3 buries about a fifth of the blade so it reads as planted, not placed.
-const SWORD_SINK = 1.3;
-const SWORD_AXIS = new THREE.Vector3(0, 0, 1); // each part's local +z runs from grip to tip
-
-/** Pushes every sword part down its length by SWORD_SINK, once per loaded model. */
-const plantSword = (scene: THREE.Object3D) => {
-  scene.children
-    .filter((obj) => isSwordPart(obj.name) && !obj.userData.planted)
-    .forEach((obj) => {
-      obj.userData.planted = true;
-      obj.position.addScaledVector(SWORD_AXIS.clone().applyQuaternion(obj.quaternion), SWORD_SINK);
-    });
-};
-
 // How much metal sheen each sword part shows in shadow (the cord grip shows none).
 const SWORD_SHEEN: Record<SwordKind, number> = { blade: 0.9, body: 0.5, fitting: 0.75, grip: 0 };
 const SWORD_LOOK: Record<SwordKind, [color: string, noise: string, stripes?: Stripes]> = {
@@ -336,6 +323,7 @@ const BUILD = {
   planks: { delay: PROPS_LEAD + 2.3, stagger: 0.12 },
   screens: { delay: PROPS_LEAD + 2.4, stagger: 0.07 },
   decor: { delay: PROPS_LEAD + 2.2, stagger: 0.08 },
+  tv: { delay: PROPS_LEAD + 2.3, stagger: 0.05 },
   holderRocks: { delay: PROPS_LEAD + 2.9, stagger: 0.12, duration: 0.6 },
   grass: { delay: PROPS_LEAD + 3.5, duration: 0.9 },
 };
@@ -384,6 +372,7 @@ type BuildParts = {
   planks: THREE.Object3D[];
   screens: THREE.Object3D[];
   decor: THREE.Object3D[];
+  tv: THREE.Object3D[];
   sword: THREE.Object3D[];
   siteProps: THREE.Object3D[];
   grass?: THREE.Object3D;
@@ -398,6 +387,7 @@ const findBuildParts = (scene: THREE.Object3D): BuildParts => {
     planks: [],
     screens: [],
     decor: [],
+    tv: [],
     sword: [],
     siteProps: [],
   };
@@ -410,6 +400,7 @@ const findBuildParts = (scene: THREE.Object3D): BuildParts => {
     else if (isPlank(obj.name)) parts.planks.push(obj);
     else if (isScreen(obj.name)) parts.screens.push(obj);
     else if (isPebble(obj.name) || obj.name === FOOTBALL) parts.decor.push(obj);
+    else if (isTvPart(obj.name)) parts.tv.push(obj);
     else if (isSwordPart(obj.name)) parts.sword.push(obj);
     else if (isSiteProp(obj.name) && obj.parent === scene) parts.siteProps.push(obj);
     else if (obj.name.startsWith("holder-rock")) parts.holderRocks.push(obj);
@@ -417,6 +408,7 @@ const findBuildParts = (scene: THREE.Object3D): BuildParts => {
   const order = (obj: THREE.Object3D) =>
     ROTOR_ORDER.findIndex((prefix) => obj.name.startsWith(prefix));
   parts.rotor.sort((a, b) => order(a) - order(b));
+  parts.tv.sort((a, b) => tvRank(a.name) - tvRank(b.name));
   parts.siteProps.sort((a, b) => propRank(a.name) - propRank(b.name));
   // Top to bottom down the face; each frame shares its screen's origin, so they sort side by side.
   parts.screens.sort((a, b) => b.position.y - a.position.y);
@@ -436,6 +428,7 @@ const allParts = ({
   planks,
   screens,
   decor,
+  tv,
   sword,
   siteProps,
   grass,
@@ -450,6 +443,7 @@ const allParts = ({
     ...planks,
     ...screens,
     ...decor,
+    ...tv,
     ...sword,
     ...siteProps,
     grass,
@@ -475,6 +469,7 @@ const groupMonolith = (scene: THREE.Object3D) => {
       isPlank(obj.name) ||
       isScreen(obj.name) ||
       isPebble(obj.name) ||
+      isTvPart(obj.name) ||
       obj.name === WORKBOARD ||
       obj.name === WORKBOARD_ARM,
   );
@@ -572,6 +567,7 @@ const playBuild = (parts: BuildParts, root: THREE.Object3D) => {
     planks,
     screens,
     decor,
+    tv,
     sword,
     siteProps,
     grass,
@@ -647,6 +643,7 @@ const playBuild = (parts: BuildParts, root: THREE.Object3D) => {
   pop(stand, BUILD.stand);
   pop(planks, BUILD.planks);
   pop(decor, BUILD.decor);
+  pop(tv, BUILD.tv);
   // All parts share one pivot, so popping them together grows the sword as a single piece.
   pop(sword, { delay: BUILD.decor.delay + 0.3, stagger: 0 });
   // A screen and its frame pop as one: same slot, same delay.
@@ -690,6 +687,7 @@ const TEARDOWN = {
   planks: { delay: PROPS_TAIL + 0.2, stagger: 0.08, duration: 0.3 },
   screens: { delay: PROPS_TAIL + 0.1, stagger: 0.03, duration: 0.25 },
   decor: { delay: PROPS_TAIL + 0.5, stagger: 0.06, duration: 0.3 },
+  tv: { delay: PROPS_TAIL + 0.1, stagger: 0.03, duration: 0.3 },
   smallRocks: { delay: PROPS_TAIL + 0.75, stagger: 0.06, duration: 0.3 },
   monolith: { delay: PROPS_TAIL + 1.2, duration: 0.8 },
   rotor: { delay: PROPS_TAIL + 1.9, stagger: 0.12, duration: 0.45 },
@@ -720,6 +718,7 @@ const playTeardown = (
     planks,
     screens,
     decor,
+    tv,
     sword,
     siteProps,
     grass,
@@ -745,6 +744,7 @@ const playTeardown = (
   shrink(planks, TEARDOWN.planks);
   shrink(screens, TEARDOWN.screens);
   shrink(decor, TEARDOWN.decor);
+  shrink(tv, TEARDOWN.tv);
   shrink(sword, { ...TEARDOWN.decor, stagger: 0 });
   shrink(stand, TEARDOWN.stand);
   shrink(smallRocks, TEARDOWN.smallRocks);
@@ -891,7 +891,7 @@ const MonolithSpotlight = ({ monolith, radius, show, delay }: SpotlightProps) =>
       ref={ref}
       castShadow
       shadow-mapSize={[1024, 1024]}
-      color="#fff6e8"
+      color={TV_LIGHT_COLOR}
       intensity={0}
       decay={0}
       angle={SPOT_ANGLE}
@@ -904,6 +904,96 @@ const MonolithSpotlight = ({ monolith, radius, show, delay }: SpotlightProps) =>
       radiusTop={radius * 0.04}
       radiusBottom={Math.tan(SPOT_ANGLE) * distance}
     />
+  );
+};
+
+const TV_GLOW = 0.75;
+const TV_SPILL = { intensity: 1.6, distance: 3.2, decay: 2 };
+
+type TvPowerProps = {
+  group: THREE.Object3D;
+  show: boolean;
+  delay: number;
+  /** Let the static move; otherwise it holds one frame. */
+  animated: boolean;
+};
+
+/**
+ * Switches the TV on with the spotlight: the static on its screen, and its light tubes, which have their own
+ * glow plus a soft spill onto the stone.
+ * The spill lights hang off the always-visible group, not the tubes: hiding a light changes the light count,
+ * which recompiles every lit material.
+ */
+const TvPower = ({ group, show, delay, animated }: TvPowerProps) => {
+  const tubes = useMemo(
+    () =>
+      group.children.filter(
+        (obj): obj is THREE.Mesh => obj instanceof THREE.Mesh && tvKind(obj.name) === "lights",
+      ),
+    [group],
+  );
+  const spots = useMemo(
+    () =>
+      tubes.map((tube) => {
+        tube.geometry.computeBoundingBox();
+        return tube.geometry
+          .boundingBox!.getCenter(new THREE.Vector3())
+          .applyQuaternion(tube.quaternion)
+          .add(tube.position);
+      }),
+    [tubes],
+  );
+  const screens = useMemo(
+    () =>
+      group.children.filter(
+        (obj): obj is THREE.Mesh => obj instanceof THREE.Mesh && tvKind(obj.name) === "screen",
+      ),
+    [group],
+  );
+  const lights = useRef<(THREE.PointLight | null)[]>([]);
+  const reveal = useRef({ value: 0, controls: null as AnimationPlaybackControls | null });
+
+  useEffect(() => {
+    const r = reveal.current;
+    r.controls?.stop();
+    r.controls = animate(r.value, show ? 1 : 0, {
+      ...(show ? { ...SPOT_REVEAL, delay } : SPOT_HIDE),
+      onUpdate: (v) => (r.value = v),
+    });
+    return () => r.controls?.stop();
+  }, [show, delay]);
+
+  useFrame(({ clock }) => {
+    const p = reveal.current.value;
+    screens.forEach(({ material }) => {
+      if (!(material instanceof THREE.ShaderMaterial)) return;
+      material.uniforms.power.value = p;
+      material.uniforms.time.value = animated ? clock.elapsedTime : 0;
+    });
+    tubes.forEach((tube, i) => {
+      const light = lights.current[i];
+      if (light) light.intensity = TV_SPILL.intensity * p;
+      if (tube.material instanceof THREE.MeshStandardMaterial) {
+        tube.material.emissiveIntensity = TV_GLOW * p;
+      }
+    });
+  });
+
+  return createPortal(
+    spots.map((position, i) => (
+      <pointLight
+        key={i}
+        ref={(light) => {
+          lights.current[i] = light;
+        }}
+        position={position}
+        color={TV_LIGHT_COLOR}
+        intensity={0}
+        distance={TV_SPILL.distance}
+        decay={TV_SPILL.decay}
+      />
+    )),
+    group,
   );
 };
 
@@ -1015,8 +1105,14 @@ const Rock = ({ closing, onClosed, ready, onLoaded }: RockProps & LoadProps) => 
     };
     // The sword's circular guard was exported with its faces pointing inward; draw it from both sides.
     swordMaterials.fitting.side = THREE.DoubleSide;
+    const tvMaterials = createTvMaterials(metalEnv);
+    const tvMaterial = (name: string) => {
+      const kind = tvKind(name);
+      return kind ? tvMaterials[kind] : undefined;
+    };
     const prefixMaterial = (name: string) =>
       swordMaterial(name) ??
+      tvMaterial(name) ??
       (name.startsWith("sframe")
         ? frameMaterial
         : name.startsWith("sdisplay")
@@ -1072,12 +1168,12 @@ const Rock = ({ closing, onClosed, ready, onLoaded }: RockProps & LoadProps) => 
       glassMaterial.dispose();
       pebbleMaterial.dispose();
       Object.values(swordMaterials).forEach((m) => m.dispose());
+      Object.values(tvMaterials).forEach((m) => m.dispose());
     };
   }, [scene, perlin, radius, edge, dpr, metalEnv]);
 
   const spinGroup = useMemo(() => groupMonolith(scene), [scene]);
   useMemo(() => groupSiteProps(scene), [scene]);
-  useMemo(() => plantSword(scene), [scene]);
   const spin = useRef<Spin>({ target: null, controls: null, sound: null, jam: null });
 
   useLayoutEffect(() => resetSpin(spinGroup), [spinGroup]);
@@ -1233,6 +1329,12 @@ const Rock = ({ closing, onClosed, ready, onLoaded }: RockProps & LoadProps) => 
           delay={reducedMotion ? 0 : BUILD_END}
         />
       )}
+      <TvPower
+        group={spinGroup}
+        show={ready && !closing}
+        delay={reducedMotion ? 0 : BUILD_END}
+        animated={!reducedMotion}
+      />
       <Center rotateY={Math.PI}>
         <primitive
           object={scene}
@@ -1318,7 +1420,12 @@ const ProgressReporter = ({ onProgress }: { onProgress: (progress: number) => vo
   return null;
 };
 
-type RockSceneProps = Partial<RockProps> & LoadProps & { onProgress?: (progress: number) => void };
+type RockSceneProps = Partial<RockProps> &
+  LoadProps & {
+    onProgress?: (progress: number) => void;
+    /** Black and white, except the TV's picture. */
+    noir?: boolean;
+  };
 
 const RockScene = ({
   closing = false,
@@ -1326,6 +1433,7 @@ const RockScene = ({
   ready,
   onLoaded,
   onProgress,
+  noir = false,
 }: RockSceneProps) => (
   <>
     {onProgress && <ProgressReporter onProgress={onProgress} />}
@@ -1345,6 +1453,7 @@ const RockScene = ({
       <EffectComposer enableNormalPass multisampling={4}>
         <Cavity ridgeColor="#913a60" />
         <FilmGrain />
+        {noir ? <Noir /> : null}
       </EffectComposer>
     </Canvas>
   </>

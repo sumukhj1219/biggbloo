@@ -14,12 +14,13 @@ import SceneLoader from "@/components/ui/SceneLoader";
 
 const MotionLink = motion.create(Link);
 
-// Black-dominant black and white for the 3D view: a filter that drops color, darkens and doubles contrast,
+// Black-dominant black and white for the 3D view: a filter darkens and doubles contrast and the scene drops
+// color (all but the TV's picture, see Noir.tsx, which must match the filter's numbers),
 // so mid-tones crush toward black and only highlights stay light, under a black night sky.
 // Set false to go back.
 const NOIR = true;
 const SKY = NOIR
-  ? "bg-linear-to-b from-black via-neutral-900 to-neutral-800 grayscale brightness-[0.7] contrast-[2]"
+  ? "bg-linear-to-b from-black via-neutral-900 to-neutral-800 brightness-[0.7] contrast-[2]"
   : "bg-linear-to-b from-sky-300 via-sky-100 to-white";
 
 const RockScene = dynamic(() => import("@/components/three/RockScene"), { ssr: false });
@@ -117,6 +118,7 @@ const Navbar = () => {
                   ready={loaded}
                   onLoaded={onLoaded}
                   onProgress={setProgress}
+                  noir={NOIR}
                 />
                 <AnimatePresence>
                   {!loaded && !closing && <SceneLoader key="loader" progress={progress} />}
