@@ -47,7 +47,8 @@ import Builder from "./Builder";
 import Sleeper from "./Sleeper";
 import { UNDER_CONSTRUCTION } from "@/lib/construction";
 import WorkBoard, { WORKBOARD, WORKBOARD_ARM } from "./WorkBoard";
-import { WORKS } from "@/lib/works";
+import { SCREEN_IMAGES, WORKS } from "@/lib/works";
+import { WorkScreens, isDisplay, useScreenFocus } from "./WorkScreens";
 import { fadeOutSound, getSound, soundVolume } from "@/lib/sounds";
 import {
   EDGE_FADE_PARS,
@@ -177,7 +178,7 @@ const SWORD_LOOK: Record<SwordKind, [color: string, noise: string, stripes?: Str
 };
 
 const SCREEN_FRAME: [color: string, grain: string] = ["#8a5a34", "#7d502d"];
-// Blank for now: works will play on these later.
+// Blank glass until SCREEN_IMAGES (lib/works.ts) has images for the screens.
 const SCREEN_GLASS: [color: string, noise: string] = ["#2c2832", "#38333f"];
 // The hand-placed GLB pebbles are ~0.2 units across; this scales their speckles to match the scattered ones.
 const GLB_PEBBLE_UNIT = 8;
@@ -1091,13 +1092,23 @@ const Rock = ({ closing, onClosed, ready, onLoaded }: RockProps & LoadProps) => 
     return board instanceof THREE.Mesh ? board : null;
   }, [scene]);
   const kick = useFootball(scene, ready && !closing);
+  const screenFocus = useScreenFocus(worksOpen && !closing);
+  // Only the nearest hit counts, so a screen behind the monolith can't be clicked through it.
+  const isScreenHit = (e: ThreeEvent<MouseEvent | PointerEvent>) =>
+    worksOpen && !closing && isDisplay(e.object.name) && e.intersections[0]?.object === e.object;
   const onBallClick = (e: ThreeEvent<MouseEvent>) => {
+    if (isScreenHit(e)) {
+      e.stopPropagation();
+      screenFocus.focus(e.object as THREE.Mesh);
+      return;
+    }
     if (e.object.name !== FOOTBALL) return;
     e.stopPropagation();
     kick(scene.worldToLocal(e.point.clone()));
   };
   const onBallHover = (over: boolean) => (e: ThreeEvent<PointerEvent>) => {
-    if (e.object.name !== FOOTBALL) return;
+    const screen = over ? isScreenHit(e) : isDisplay(e.object.name);
+    if (e.object.name !== FOOTBALL && !screen) return;
     document.body.style.cursor = over ? "pointer" : "";
   };
   useEffect(() => () => void (document.body.style.cursor = ""), []);
@@ -1241,6 +1252,7 @@ const Rock = ({ closing, onClosed, ready, onLoaded }: RockProps & LoadProps) => 
           <Builder scene={scene} />
           {monolithMesh && <Sleeper monolith={monolithMesh} />}
           {ready && <Crane scene={scene} appearAt={reducedMotion ? 0 : BUILD_END} />}
+          {SCREEN_IMAGES.length > 0 && <WorkScreens scene={scene} images={SCREEN_IMAGES} />}
           {monolithMesh && (
             <WorkBoard
               scene={scene}

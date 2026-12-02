@@ -26,3 +26,7 @@ export const WORKS: Work[] = [
     video: "/works/project-four.mp4",
   },
 ];
+
+// Shown on the screens on the monolith's Works face, top to bottom by screen name; repeats if short.
+// Empty for now: the screens stay blank glass until images are added here.
+export const SCREEN_IMAGES: string[] = [];
