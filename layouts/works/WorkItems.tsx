@@ -11,6 +11,16 @@ const items = [
       "/works/spritez/og.png"
     ]
   },
+  {
+    id: 2,
+    title: "Skins",
+    desc: "Themes for your coding agents",
+    url: "https://skins.sumukh.art",
+    preview: "/works/skins/og.png",
+    covers: [
+      "/works/skins/og.png"
+    ]
+  },
 ]
 
 // No hover effects beyond the pointer: the cover stays as is and the name sits below it.
