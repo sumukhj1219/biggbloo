@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { Canvas, createPortal, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import {
@@ -49,8 +49,11 @@ import Builder from "./Builder";
 import Sleeper from "./Sleeper";
 import { UNDER_CONSTRUCTION } from "@/lib/construction";
 import WorkBoard, { WORKBOARD, WORKBOARD_ARM } from "./WorkBoard";
-import { SCREEN_IMAGES, WORKS } from "@/lib/works";
+import { SCREEN_VIDEOS, WORKS } from "@/lib/works";
 import { WorkScreens, isDisplay, useScreenFocus } from "./WorkScreens";
+import InterestShelves, { isInterestStand, type Look } from "./Interests";
+import TvClips from "./TvClips";
+import { TV_CLIPS } from "@/lib/games";
 import { fadeOutSound, getSound, soundVolume } from "@/lib/sounds";
 import {
   EDGE_FADE_PARS,
@@ -165,7 +168,7 @@ const SWORD_LOOK: Record<SwordKind, [color: string, noise: string, stripes?: Str
 };
 
 const SCREEN_FRAME: [color: string, grain: string] = ["#8a5a34", "#7d502d"];
-// Blank glass until SCREEN_IMAGES (lib/works.ts) has images for the screens.
+// Blank glass until SCREEN_VIDEOS (lib/works.ts) has clips for the screens.
 const SCREEN_GLASS: [color: string, noise: string] = ["#2c2832", "#38333f"];
 // The hand-placed GLB pebbles are ~0.2 units across; this scales their speckles to match the scattered ones.
 const GLB_PEBBLE_UNIT = 8;
@@ -397,7 +400,7 @@ const findBuildParts = (scene: THREE.Object3D): BuildParts => {
     else if (obj.name === "Monolith") parts.monolith = obj;
     else if (obj.name === GRASS_NAME) parts.grass = obj;
     else if (obj.name.startsWith("small-rock")) parts.smallRocks.push(obj);
-    else if (isPlank(obj.name)) parts.planks.push(obj);
+    else if (isPlank(obj.name) || isInterestStand(obj.name)) parts.planks.push(obj);
     else if (isScreen(obj.name)) parts.screens.push(obj);
     else if (isPebble(obj.name) || obj.name === FOOTBALL) parts.decor.push(obj);
     else if (isTvPart(obj.name)) parts.tv.push(obj);
@@ -467,6 +470,7 @@ const groupMonolith = (scene: THREE.Object3D) => {
       isRotorPart(obj.name) ||
       obj.name.startsWith("holder-rock") ||
       isPlank(obj.name) ||
+      isInterestStand(obj.name) ||
       isScreen(obj.name) ||
       isPebble(obj.name) ||
       isTvPart(obj.name) ||
@@ -517,10 +521,14 @@ const resetSpin = (group: THREE.Object3D) => {
 // Games and Interests are one, two and three quarter turns on.
 const NAV_TURNS = [0, 1, 2, 3];
 const TURN = Math.PI * 2;
-const WORKS_SPIN = DEFAULT_SPIN + NAV_TURNS[NAV_ITEMS.indexOf("Works")] * SPIN_STEP;
+const spinFor = (item: string) => DEFAULT_SPIN + NAV_TURNS[NAV_ITEMS.indexOf(item)] * SPIN_STEP;
+const WORKS_SPIN = spinFor("Works");
+const INTERESTS_SPIN = spinFor("Interests");
+const GAMES_SPIN = spinFor("Games");
 
-const facesWorks = (angle: number | null) =>
-  angle !== null && Math.abs(angle - WORKS_SPIN - TURN * Math.round((angle - WORKS_SPIN) / TURN)) < 0.1;
+const facesSpin = (angle: number | null, face: number) =>
+  angle !== null && Math.abs(angle - face - TURN * Math.round((angle - face) / TURN)) < 0.1;
+const facesWorks = (angle: number | null) => facesSpin(angle, WORKS_SPIN);
 
 const spinTo = (group: THREE.Object3D, spin: Spin, angle: number) => {
   const current = spin.target ?? group.rotation.y;
@@ -1082,6 +1090,15 @@ const Rock = ({ closing, onClosed, ready, onLoaded }: RockProps & LoadProps) => 
       GRAIN_ACROSS,
     );
     const glassMaterial = createNoiseMaterial(SCREEN_GLASS[0], SCREEN_GLASS[1], perlin, noiseScale);
+    // The Interests shelves, in the planks' wood with the grain running along them.
+    const shelfMaterial = createNoiseMaterial(
+      SCREEN_FRAME[0],
+      SCREEN_FRAME[1],
+      perlin,
+      noiseScale,
+      undefined,
+      GRAIN_ACROSS,
+    );
     // The screens (and most of each frame) were exported facing into the monolith, so front-face culling
     // dropped them and the rock showed through. Drawing both sides fixes it; three flips the normal on the
     // back face, so they still light as if facing out.
@@ -1113,7 +1130,9 @@ const Rock = ({ closing, onClosed, ready, onLoaded }: RockProps & LoadProps) => 
     const prefixMaterial = (name: string) =>
       swordMaterial(name) ??
       tvMaterial(name) ??
-      (name.startsWith("sframe")
+      (isInterestStand(name)
+        ? shelfMaterial
+        : name.startsWith("sframe")
         ? frameMaterial
         : name.startsWith("sdisplay")
           ? glassMaterial
@@ -1166,6 +1185,7 @@ const Rock = ({ closing, onClosed, ready, onLoaded }: RockProps & LoadProps) => 
       bambooMaterial.dispose();
       frameMaterial.dispose();
       glassMaterial.dispose();
+      shelfMaterial.dispose();
       pebbleMaterial.dispose();
       Object.values(swordMaterials).forEach((m) => m.dispose());
       Object.values(tvMaterials).forEach((m) => m.dispose());
@@ -1181,7 +1201,13 @@ const Rock = ({ closing, onClosed, ready, onLoaded }: RockProps & LoadProps) => 
   const [worksOpen, setWorksOpen] = useState(false);
   // The works text list used to choose this; until the screens show works, the board keeps the first one.
   const selectedWork = 0;
-  const syncWorks = () => setWorksOpen(facesWorks(spin.current.target));
+  const [interestsOpen, setInterestsOpen] = useState(false);
+  const [gamesOpen, setGamesOpen] = useState(false);
+  const syncWorks = () => {
+    setWorksOpen(facesWorks(spin.current.target));
+    setInterestsOpen(facesSpin(spin.current.target, INTERESTS_SPIN));
+    setGamesOpen(facesSpin(spin.current.target, GAMES_SPIN));
+  };
 
   const sideboard = useMemo(() => {
     const board = scene.getObjectByName(SIDEBOARD);
@@ -1189,6 +1215,11 @@ const Rock = ({ closing, onClosed, ready, onLoaded }: RockProps & LoadProps) => 
   }, [scene]);
   const kick = useFootball(scene, ready && !closing);
   const screenFocus = useScreenFocus(worksOpen && !closing);
+  const interestFocus = useScreenFocus(interestsOpen && !closing);
+  const interestLook = useCallback<Look>(
+    (color, noise) => createNoiseMaterial(color, noise, perlin, NOISE_REPEAT / radius),
+    [perlin, radius],
+  );
   // Only the nearest hit counts, so a screen behind the monolith can't be clicked through it.
   const isScreenHit = (e: ThreeEvent<MouseEvent | PointerEvent>) =>
     worksOpen && !closing && isDisplay(e.object.name) && e.intersections[0]?.object === e.object;
@@ -1335,6 +1366,13 @@ const Rock = ({ closing, onClosed, ready, onLoaded }: RockProps & LoadProps) => 
         delay={reducedMotion ? 0 : BUILD_END}
         animated={!reducedMotion}
       />
+      {/* Also playing a quarter turn on (Interests), where the TV faces the dragonslayer and lights it. */}
+      <TvClips
+        group={spinGroup}
+        scene={scene}
+        clips={TV_CLIPS}
+        playing={(gamesOpen || interestsOpen) && !closing}
+      />
       <Center rotateY={Math.PI}>
         <primitive
           object={scene}
@@ -1354,7 +1392,18 @@ const Rock = ({ closing, onClosed, ready, onLoaded }: RockProps & LoadProps) => 
           <Builder scene={scene} />
           {monolithMesh && <Sleeper monolith={monolithMesh} />}
           {ready && <Crane scene={scene} appearAt={reducedMotion ? 0 : BUILD_END} />}
-          {SCREEN_IMAGES.length > 0 && <WorkScreens scene={scene} images={SCREEN_IMAGES} />}
+          {monolithMesh && (
+            <InterestShelves
+              scene={scene}
+              monolith={monolithMesh}
+              look={interestLook}
+              active={interestsOpen && !closing}
+              onFocus={interestFocus.focusAt}
+            />
+          )}
+          {SCREEN_VIDEOS.length > 0 && (
+            <WorkScreens scene={scene} videos={SCREEN_VIDEOS} playing={worksOpen && !closing} />
+          )}
           {monolithMesh && (
             <WorkBoard
               scene={scene}

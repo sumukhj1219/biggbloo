@@ -7,6 +7,8 @@ export const TV_SCREEN = "Screen-tv";
 
 const PREFIXES: [prefix: string, kind: TvKind][] = [
   ["Frame-tv", "frame"],
+  // The knob on the frame's side, exported under Blender's default name.
+  ["Cylinder", "frame"],
   [TV_SCREEN, "screen"],
   ["Lights", "lights"],
   ["Connector", "connector"],
@@ -25,7 +27,8 @@ export const tvRank = (name: string) => PREFIXES.findIndex(([prefix]) => name.st
 export const TV_LIGHT_COLOR = "#fff6e8";
 
 // Dead-channel static: coarse noise pixels tinted by drifting rainbow bands, with scanlines, rows that tear
-// sideways and a bright bar rolling down. Only the front (local -X) shows it; the sides stay black.
+// sideways and a bright bar rolling down. Only the front (local -X) shows it; the sides stay black. A video can be
+// tuned in over it: `clipMix` fades from the static (0) to the clip (1), which keeps the scanlines and vignette.
 const STATIC_VERTEX = `
 varying vec3 vLocal;
 varying vec3 vFacing;
@@ -40,6 +43,10 @@ void main() {
 const STATIC_FRAGMENT = `
 uniform float time;
 uniform float power;
+uniform sampler2D clip;
+uniform float clipMix;
+// Crops the clip to fill the square screen (cover).
+uniform vec2 clipScale;
 varying vec3 vLocal;
 varying vec3 vFacing;
 
@@ -81,6 +88,11 @@ void main() {
     vec2 v = uv * (1.0 - uv);
     float vignette = smoothstep(0.0, 0.05, v.x * v.y);
     color = rainbow * (0.12 + 0.88 * n * n) * (1.0 + bar * 0.5) * scan * vignette * power;
+    if (clipMix > 0.0) {
+      vec3 picture = texture2D(clip, (uv - 0.5) * clipScale + 0.5).rgb;
+      picture *= (0.9 + 0.1 * scan) * vignette * power;
+      color = mix(color, picture, clipMix);
+    }
   }
   gl_FragColor = vec4(color, 1.0);
   #include <colorspace_fragment>
@@ -91,7 +103,13 @@ const createStaticMaterial = () =>
   new THREE.ShaderMaterial({
     vertexShader: STATIC_VERTEX,
     fragmentShader: STATIC_FRAGMENT,
-    uniforms: { time: { value: 0 }, power: { value: 0 } },
+    uniforms: {
+      time: { value: 0 },
+      power: { value: 0 },
+      clip: { value: null },
+      clipMix: { value: 0 },
+      clipScale: { value: new THREE.Vector2(1, 1) },
+    },
   });
 
 /** `envMap` is what the metal parts reflect; without one metal renders nearly black. */

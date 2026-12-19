@@ -2,8 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
-import { useThree } from "@react-three/fiber";
-import { useTexture } from "@react-three/drei";
+import { useFrame, useThree } from "@react-three/fiber";
 import { animate, type AnimationPlaybackControls } from "motion/react";
 
 // The glass inside each screen frame. Blender duplicates come through as "sdisplay001", ...
@@ -15,25 +14,29 @@ const LOCAL_OUT = new THREE.Vector3(0, 1, 0);
 const FOCUS_MARGIN = 1.35;
 const FOCUS_SPRING = { type: "spring", bounce: 0, duration: 0.9 } as const;
 
-const coverFit = (texture: THREE.Texture) => {
-  const { width, height } = texture.image as { width: number; height: number };
-  const aspect = width / height;
-  texture.repeat.set(Math.min(1, 1 / aspect), Math.min(1, aspect));
+// Crops the video to fill the screen, like object-fit: cover. Waits for the first frame to know its size.
+const coverFit = (texture: THREE.VideoTexture, screenAspect: number) => {
+  const video = texture.image as HTMLVideoElement;
+  if (!video.videoWidth) return;
+  const fit = video.videoWidth / video.videoHeight / screenAspect;
+  texture.repeat.set(Math.min(1, 1 / fit), Math.min(1, fit));
   texture.offset.set((1 - texture.repeat.x) / 2, (1 - texture.repeat.y) / 2);
 };
 
-type WorkScreensProps = { scene: THREE.Object3D; images: string[] };
+// The display's width (local X) over its height (local Z), including the node's own scale.
+const screenAspect = (mesh: THREE.Mesh) => {
+  mesh.geometry.computeBoundingBox();
+  const size = mesh.geometry.boundingBox!.getSize(new THREE.Vector3());
+  const width = size.x * Math.abs(mesh.scale.x);
+  const height = size.z * Math.abs(mesh.scale.z);
+  return height > 0 ? width / height : 1;
+};
 
-// Puts an image on every display, in name order, cycling through `images` if there are more screens.
-export const WorkScreens = ({ scene, images }: WorkScreensProps) => {
-  const textures = useTexture(images, (loaded) => {
-    (Array.isArray(loaded) ? loaded : [loaded]).forEach((tex) => {
-      tex.colorSpace = THREE.SRGBColorSpace;
-      // glTF UVs put v = 0 at the top of the image.
-      tex.flipY = false;
-      coverFit(tex);
-    });
-  });
+type WorkScreensProps = { scene: THREE.Object3D; videos: string[]; playing: boolean };
+
+// Puts a looping, muted video on every display, in name order, cycling through `videos` if there are
+// more screens. The clips only play while `playing` (the Works face is showing).
+export const WorkScreens = ({ scene, videos, playing }: WorkScreensProps) => {
   const displays = useMemo(() => {
     const found: THREE.Mesh[] = [];
     scene.traverse((obj) => {
@@ -42,10 +45,61 @@ export const WorkScreens = ({ scene, images }: WorkScreensProps) => {
     return found.sort((a, b) => a.name.localeCompare(b.name));
   }, [scene]);
 
+  // One <video> per display, so screens sharing a clip can each be cropped to their own shape.
+  const clips = useMemo(
+    () =>
+      displays.map((mesh) => {
+        const video = document.createElement("video");
+        video.crossOrigin = "anonymous";
+        video.muted = true;
+        video.loop = true;
+        video.playsInline = true;
+        video.preload = "auto";
+        const texture = new THREE.VideoTexture(video);
+        texture.colorSpace = THREE.SRGBColorSpace;
+        // glTF UVs put v = 0 at the top of the image.
+        texture.flipY = false;
+        const aspect = screenAspect(mesh);
+        video.addEventListener("loadedmetadata", () => coverFit(texture, aspect));
+        return { video, texture };
+      }),
+    [displays],
+  );
+
+  // Sources are set here, not in the memo, so Strict Mode's unmount/remount reloads them after the cleanup.
+  useEffect(() => {
+    clips.forEach(({ video }, i) => {
+      video.src = videos[i % videos.length];
+    });
+    return () =>
+      clips.forEach(({ video }) => {
+        video.pause();
+        video.removeAttribute("src");
+        video.load();
+      });
+  }, [clips, videos]);
+  useEffect(() => () => clips.forEach(({ texture }) => texture.dispose()), [clips]);
+
+  useEffect(() => {
+    clips.forEach(({ video }) => {
+      if (playing && video.src) video.play().catch(() => undefined);
+      else video.pause();
+    });
+  }, [clips, videos, playing]);
+
+  // VideoTexture uploads off the video's frame callback, which a src reset (Strict Mode's remount) cancels,
+  // leaving the screens black. Flag each playing clip for upload every frame instead, as WorkBoard does.
+  useFrame(() => {
+    if (!playing) return;
+    clips.forEach(({ video, texture }) => {
+      if (video.readyState >= video.HAVE_CURRENT_DATA) texture.needsUpdate = true;
+    });
+  });
+
   useLayoutEffect(() => {
     const materials = displays.map((mesh, i) => {
       const material = new THREE.MeshBasicMaterial({
-        map: textures[i % textures.length],
+        map: clips[i].texture,
         toneMapped: false,
         // Exported facing into the monolith like the frames, so the front would be culled (and unclickable).
         side: THREE.DoubleSide,
@@ -55,7 +109,7 @@ export const WorkScreens = ({ scene, images }: WorkScreensProps) => {
       return material;
     });
     return () => materials.forEach((m) => m.dispose());
-  }, [displays, textures]);
+  }, [displays, clips]);
 
   return null;
 };
@@ -95,22 +149,26 @@ export const useScreenFocus = (active: boolean) => {
     });
   };
 
-  const focus = (mesh: THREE.Mesh) => {
+  // Flies to look at `center` from along `out`, far enough back to frame something `half` units across.
+  const focusAt = (center: THREE.Vector3, out: THREE.Vector3, half: number) => {
     if (!controls) return;
     if (!home.current) {
       home.current = { position: camera.position.clone(), target: controls.target.clone() };
     }
+    const vFov = THREE.MathUtils.degToRad(camera.fov) / 2;
+    const hFov = Math.atan(Math.tan(vFov) * camera.aspect);
+    const distance = (half * FOCUS_MARGIN) / Math.tan(Math.min(vFov, hFov));
+    fly({ position: center.clone().addScaledVector(out, distance), target: center.clone() });
+  };
+
+  const focus = (mesh: THREE.Mesh) => {
     mesh.geometry.computeBoundingBox();
     const box = mesh.geometry.boundingBox!;
     const center = mesh.localToWorld(box.getCenter(new THREE.Vector3()));
     const out = LOCAL_OUT.clone().transformDirection(mesh.matrixWorld);
     const scale = mesh.getWorldScale(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3());
-    const half = (Math.max(size.x * scale.x, size.z * scale.z) * FOCUS_MARGIN) / 2;
-    const vFov = THREE.MathUtils.degToRad(camera.fov) / 2;
-    const hFov = Math.atan(Math.tan(vFov) * camera.aspect);
-    const distance = half / Math.tan(Math.min(vFov, hFov));
-    fly({ position: center.clone().addScaledVector(out, distance), target: center });
+    focusAt(center, out, Math.max(size.x * scale.x, size.z * scale.z) / 2);
   };
 
   const reset = () => {
@@ -145,5 +203,5 @@ export const useScreenFocus = (active: boolean) => {
     if (!active) resetRef.current();
   }, [active]);
 
-  return { focus };
+  return { focus, focusAt };
 };
