@@ -26,6 +26,9 @@ const MagnifyGlass = dynamic(() => import("@/text-effects/magnify-link/assets/Ma
   ssr: false,
 });
 const TextTear = dynamic(() => import("@/text-effects/text-tear/assets/TextTear").then((m) => m.TextTear));
+const SpillCarousel = dynamic(() =>
+  import("@/text-effects/spill-carousel/assets/SpillCarousel").then((m) => m.SpillCarousel),
+);
 
 type Playground = {
   // `background` and `color` controls style the preview stage itself.
@@ -56,6 +59,15 @@ const DRIP_RAMPS: Record<string, string[]> = {
   sunset: ["#fff3a0", "#ffcc1a", "#ff8c00", "#ff4500", "#e0112b", "#8a1a7a", "#3a1f8a", "#1a1660"],
   candy: ["#ffd1f0", "#ff9ad8", "#ff6ec7", "#b14dff", "#4dd2ff", "#2a6bff"],
 };
+
+// Unsplash's CDN sends CORS headers, which WebGL needs to upload the pictures.
+const unsplash = (id: string) => `https://images.unsplash.com/${id}?w=720&h=960&fit=crop`;
+const SPILL_IMAGES = [
+  { src: unsplash("photo-1501785888041-af3ef285b470"), alt: "Lake between mountains" },
+  { src: unsplash("photo-1474511320723-9a56873867b5"), alt: "Fox in the snow" },
+  { src: unsplash("photo-1470071459604-3b5ec3a7fe05"), alt: "Misty green hills" },
+  { src: unsplash("photo-1518791841217-8f162f1e1131"), alt: "Cat looking up" },
+];
 
 // The crowd keeps its own count so the dial under it can drive it live;
 // the "Start count" control seeds it (the stage remounts on reset/replay).
@@ -499,5 +511,29 @@ export const PLAYGROUNDS: Record<EffectSlug, Playground> = {
         />
       );
     },
+  },
+  "spill-carousel": {
+    controls: [
+      color("background", "Background", "#ecebe7"),
+      toggle("bezel", "Bezel", true),
+      toggle("loop", "Loop", true),
+      range("width", "Width", 300, 200, 420, 10),
+      range("aspect", "Aspect", 0.75, 0.5, 1.5, 0.05),
+      range("duration", "Duration", 1, 0.3, 3, 0.05),
+      range("spread", "Spread", 0.42, 0, 1, 0.01),
+      range("wobble", "Wobble", 0.14, 0, 0.5, 0.01),
+    ],
+    render: (v) => (
+      <SpillCarousel
+        images={SPILL_IMAGES}
+        bezel={b(v, "bezel")}
+        loop={b(v, "loop")}
+        width={n(v, "width")}
+        aspect={n(v, "aspect")}
+        duration={n(v, "duration")}
+        spread={n(v, "spread")}
+        wobble={n(v, "wobble")}
+      />
+    ),
   },
 };

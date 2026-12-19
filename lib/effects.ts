@@ -13,6 +13,7 @@ export const EFFECTS = [
   { slug: "humans-doodle", width: 728, height: 735 },
   { slug: "magnify-link", width: 585, height: 355, file: "MagnifyGlass.tsx" },
   { slug: "text-tear", width: 798, height: 763 },
+  { slug: "spill-carousel", width: 845, height: 751 },
 ] as const;
 
 export type EffectSlug = (typeof EFFECTS)[number]["slug"];

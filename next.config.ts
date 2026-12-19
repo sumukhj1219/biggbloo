@@ -19,14 +19,6 @@ const nextConfig: NextConfig = {
     ];
   },
 
-  async headers() {
-    return [
-      {
-        source: "/experiments/:path*",
-        headers: [{ key: "Cache-Control", value: "public, max-age=86400" }],
-      },
-    ];
-  },
   images: {
     remotePatterns: [
       { protocol: "https", hostname: "lastfm-img.freetls.fastly.net" },
