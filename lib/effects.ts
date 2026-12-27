@@ -16,7 +16,23 @@ export const EFFECTS = [
   { slug: "spill-carousel", width: 845, height: 751 },
 ] as const;
 
+// Skeuomorphic components: plain JavaScript, shown live as they are, without controls.
+export const SKEUO = [
+  { slug: "rocker-switch", width: 644, height: 543 },
+  { slug: "numbered-steps", width: 644, height: 543 },
+  { slug: "pickup-selector", width: 644, height: 543 },
+  { slug: "smiley-display", width: 644, height: 543 },
+  { slug: "new-year-keyboard", width: 644, height: 543 },
+  { slug: "joystick-switch", width: 644, height: 543 },
+  { slug: "day-dial", width: 644, height: 543 },
+] as const;
+
+// Everything on the board, in the order it was added.
+export const MOODS = [...EFFECTS, ...SKEUO] as const;
+
 export type EffectSlug = (typeof EFFECTS)[number]["slug"];
+export type SkeuoSlug = (typeof SKEUO)[number]["slug"];
+export type MoodSlug = EffectSlug | SkeuoSlug;
 
 const words = (slug: string) => slug.split("-").map((w) => w[0].toUpperCase() + w.slice(1));
 
@@ -29,4 +45,5 @@ export const effectFile = (slug: string) => {
 export const effectVideo = (slug: string) => `/moodboard/${slug}.webm`;
 export const effectHref = (slug: string) => `/moods/${slug}`;
 export const effectSkillHref = (slug: string) => `/moods/${slug}/SKILL.md`;
-export const isEffect = (slug: string): slug is EffectSlug => EFFECTS.some((e) => e.slug === slug);
+export const isSkeuo = (slug: string): slug is SkeuoSlug => SKEUO.some((e) => e.slug === slug);
+export const isMood = (slug: string): slug is MoodSlug => MOODS.some((e) => e.slug === slug);

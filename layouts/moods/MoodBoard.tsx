@@ -2,16 +2,16 @@
 
 import { useEffect, useRef, useState, type RefObject } from "react";
 import Link from "next/link";
-import { EFFECTS, effectHref, effectName, effectVideo } from "@/lib/effects";
+import { MOODS, effectHref, effectName, effectVideo } from "@/lib/effects";
 
 // Moods is a horizontal strip that scrolls on its own: swipe, trackpad or the
 // arrow buttons move it sideways, while vertical scrolling passes straight
 // through so the page never gets stuck on it. Cards snap to the left gutter.
 
-// EFFECTS is in the order they were added; the board shows the newest first.
-const LATEST_FIRST = [...EFFECTS].reverse();
+// MOODS is in the order they were added; the board shows the newest first.
+const LATEST_FIRST = [...MOODS].reverse();
 
-type MoodVideoProps = (typeof EFFECTS)[number] & { root: RefObject<HTMLDivElement | null> };
+type MoodVideoProps = (typeof MOODS)[number] & { root: RefObject<HTMLDivElement | null> };
 
 const MoodVideo = ({ slug, width, height, root }: MoodVideoProps) => {
   const ref = useRef<HTMLVideoElement>(null);

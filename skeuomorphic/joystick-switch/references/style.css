@@ -1,0 +1,40 @@
+.sk-joystick-switch {
+  --size: 256px;
+  --edge: #b4b4b4; /* keeps the white lid from melting into the page */
+  --slot: #4c4a4a;
+  --up: 0; /* 0 lever left, 1 lever up; set from JavaScript */
+  width: var(--size);
+  aspect-ratio: 1250 / 1350;
+}
+
+.sk-joystick-switch .float { will-change: transform; }
+.sk-joystick-switch .edge { stroke: var(--edge); }
+
+/* The case hovers, so its shadow is wide, faint and well below it */
+.sk-joystick-switch .ground {
+  inset: 82% 14% -10% 20%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(40 42 48 / .26), rgb(40 42 48 / .1) 55%, transparent);
+  filter: blur(calc(var(--size) * .03));
+}
+
+/* An LED: on at once, off a little slower */
+.sk-joystick-switch .lamp { opacity: 0; transition: opacity 70ms ease-out; will-change: opacity; }
+.sk-joystick-switch[data-lit] .lamp { opacity: 1; transition-duration: 30ms; }
+
+/* Shading that depends on which way the lever leans */
+.sk-joystick-switch :is(.dome-up, .disc-up, .slot, .collar, .sheen) { opacity: var(--up); }
+.sk-joystick-switch :is(.dome-left, .steel-left, .glint) { opacity: calc(1 - var(--up)); }
+.sk-joystick-switch .stick-shade { opacity: calc(1 - 2 * var(--up)); } /* gone by halfway, before the foot leaves it */
+.sk-joystick-switch .slot { fill: var(--slot); }
+
+.sk-joystick-switch button {
+  clip-path: polygon(0 50%, 7% 32%, 20% 26%, 38% 14%, 40% 3%, 53% 0, 66% 3%, 68% 17%, 90% 27%, 100% 58%, 60% 100%, 52% 100%, 16% 81%, 0 56%);
+}
+.sk-joystick-switch:has(button:focus-visible)::after {
+  content: "";
+  position: absolute;
+  inset: -4%;
+  border-radius: 14%;
+  outline: 2px solid #1f1f1f;
+}

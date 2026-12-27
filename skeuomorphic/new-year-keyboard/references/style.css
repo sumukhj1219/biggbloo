@@ -1,0 +1,118 @@
+/* Light comes from above and slightly right: shadows of small parts fall to the lower left. */
+.sk-new-year-keyboard { --size: 256px; --glow: #e9e4e6; -webkit-tap-highlight-color: transparent; }
+
+/* Gradient colours, by the name of the stop */
+.sk-new-year-keyboard .lime-side-lit { stop-color: #94d412; }
+.sk-new-year-keyboard .lime-side { stop-color: #80bf10; }
+.sk-new-year-keyboard .lime-side-dark { stop-color: #6ea510; }
+.sk-new-year-keyboard .lime-front { stop-color: #5b9418; }
+.sk-new-year-keyboard .lime-top-pale { stop-color: #d3e39c; }
+.sk-new-year-keyboard .lime-top { stop-color: #b4da4c; }
+.sk-new-year-keyboard .lime-top-deep { stop-color: #a9dc28; }
+.sk-new-year-keyboard .lime-rim { stop-color: #b5ea35; }
+.sk-new-year-keyboard .pink-side-lit { stop-color: #cf5fc6; }
+.sk-new-year-keyboard .pink-side { stop-color: #a83aa0; }
+.sk-new-year-keyboard .pink-side-dark { stop-color: #6a2064; }
+.sk-new-year-keyboard .pink-front { stop-color: #93398c; }
+.sk-new-year-keyboard .pink-top-pale { stop-color: #e3c8e2; }
+.sk-new-year-keyboard .pink-top { stop-color: #dfa6da; }
+.sk-new-year-keyboard .pink-top-deep { stop-color: #dc8ed5; }
+.sk-new-year-keyboard .pink-rim { stop-color: #f08de6; }
+.sk-new-year-keyboard .dark { stop-color: #0d0f0d; }
+.sk-new-year-keyboard .white { stop-color: #fff; }
+.sk-new-year-keyboard .dish { stop-color: #a8b59a; }
+.sk-new-year-keyboard .display-top { stop-color: #8f9191; }
+.sk-new-year-keyboard .display-low { stop-color: #898b8b; }
+.sk-new-year-keyboard .display-side { stop-color: #858686; }
+.sk-new-year-keyboard .display-side-lit { stop-color: #b4b5b5; }
+.sk-new-year-keyboard .inset-top { stop-color: #646666; }
+.sk-new-year-keyboard .inset-low { stop-color: #595b5b; }
+.sk-new-year-keyboard .screen-dark { stop-color: #121413; }
+.sk-new-year-keyboard .screen { stop-color: #212322; }
+.sk-new-year-keyboard .screen-low { stop-color: #282a29; }
+.sk-new-year-keyboard .base-left { stop-color: #c3cac7; }
+.sk-new-year-keyboard .base { stop-color: #c6cccc; }
+.sk-new-year-keyboard .base-cool { stop-color: #c4c6cd; }
+.sk-new-year-keyboard .base-right { stop-color: #d3d5d5; }
+.sk-new-year-keyboard .side-lit { stop-color: #b0b0b1; }
+.sk-new-year-keyboard .side-mid { stop-color: #8f9090; }
+.sk-new-year-keyboard .side-dark { stop-color: #767877; }
+.sk-new-year-keyboard .base-inset-lit { stop-color: #aab0b2; }
+.sk-new-year-keyboard .base-inset-dark { stop-color: #5f6864; }
+.sk-new-year-keyboard .ribbon-shade { stop-color: #a85a17; }
+.sk-new-year-keyboard .ribbon-mid { stop-color: #d58b32; }
+.sk-new-year-keyboard .ribbon-lit { stop-color: #ecb85f; }
+.sk-new-year-keyboard .plug-lit { stop-color: #dd8ad6; }
+.sk-new-year-keyboard .plug { stop-color: #c777c2; }
+.sk-new-year-keyboard .plug-dark { stop-color: #93388c; }
+.sk-new-year-keyboard .plug-deep { stop-color: #5f2a5a; }
+
+/* Floating well above the page, so its shadow is soft and far away */
+.sk-new-year-keyboard .page-shadow { fill: #3a3d46; opacity: .2; filter: blur(11px); transform: translate(-5px, 17px); }
+
+/* Metal */
+.sk-new-year-keyboard .seam { fill: none; stroke: #4c4e4e; stroke-width: .8; opacity: .75; }
+.sk-new-year-keyboard .display-face { stroke: #6d6f6f; stroke-width: .7; }
+.sk-new-year-keyboard .base-face { stroke: #9b9f9f; stroke-width: .7; }
+.sk-new-year-keyboard .groove { stroke: #1d1f1f; stroke-width: 1.2; }
+.sk-new-year-keyboard .groove-light { fill: none; stroke: #c9cccc; stroke-width: 1; opacity: .8; }
+.sk-new-year-keyboard .well { fill: #141613; }
+.sk-new-year-keyboard .screw { fill: #dfe1e0; stroke: #8e9191; stroke-width: .4; }
+.sk-new-year-keyboard .screw-hole { fill: #505353; }
+.sk-new-year-keyboard .screw-shadow { fill: #1c1e1e; opacity: .7; }
+
+/* Display lettering */
+.sk-new-year-keyboard .digits, .sk-new-year-keyboard .greeting { fill: none; stroke: var(--glow); stroke-width: 5.8; }
+.sk-new-year-keyboard .digits .dot { fill: var(--glow); stroke: none; }
+.sk-new-year-keyboard .cursor { stroke-width: 2.4; visibility: hidden; }
+.sk-new-year-keyboard .greeting { stroke-width: 1.6; }
+.sk-new-year-keyboard .greeting .heavy { stroke-width: 2.4; }
+.sk-new-year-keyboard .greeting .eye { fill: var(--glow); stroke: none; }
+.sk-new-year-keyboard .letter { visibility: hidden; }
+.sk-new-year-keyboard .cursor.on, .sk-new-year-keyboard .letter.on { visibility: visible; }
+
+/* Keycaps */
+.sk-new-year-keyboard .cap-line { fill: none; stroke: #e6d8e2; stroke-width: .7; opacity: .45; }
+.sk-new-year-keyboard .cap-rim { fill: none; stroke-width: 3.2; opacity: .75; }
+.sk-new-year-keyboard .lime-rim-line { stroke: #b9e63f; }
+.sk-new-year-keyboard .pink-rim-line { stroke: #ee9fe6; }
+.sk-new-year-keyboard .pink-dish { filter: hue-rotate(190deg); }
+.sk-new-year-keyboard .key-digit { fill: none; stroke: #4b5147; stroke-width: 4.4; opacity: .78; }
+.sk-new-year-keyboard .key-digit .dot { fill: #4b5147; stroke: none; }
+
+/* Ribbon */
+.sk-new-year-keyboard .grain { fill: none; stroke: #8f4d12; stroke-width: .75; opacity: .5; }
+
+/* Plug and its flexible boot: one tube, stroked several times */
+.sk-new-year-keyboard .plug-end { fill: #b257ab; }
+.sk-new-year-keyboard .plug-glint { fill: none; stroke: #f4b5ee; stroke-width: 1.1; stroke-linecap: round; opacity: .8; }
+.sk-new-year-keyboard .plug-shadow { fill: #3b2038; opacity: .6; filter: blur(4px); }
+.sk-new-year-keyboard .boot { fill: none; }
+.sk-new-year-keyboard .boot-edge { stroke: #7d2c77; stroke-width: 14.4; }
+.sk-new-year-keyboard .boot-body { stroke: #b443ab; stroke-width: 12.4; }
+.sk-new-year-keyboard .boot-shade { stroke: #8f3288; stroke-width: 4; transform: translate(1.5px, 1px); }
+.sk-new-year-keyboard .boot-light { stroke: #e79be1; stroke-width: 2.6; opacity: .85; transform: translate(-3.4px, -2.6px); }
+.sk-new-year-keyboard .boot-ribs { stroke: #d56bcc; stroke-width: 8; stroke-dasharray: 1 1.8; opacity: .28; }
+
+/* Braided cord: a dark core, two strands with pale stretches, and a fine weave over both */
+.sk-new-year-keyboard .cord { fill: none; --stretch: 2.2 .3 2.2 .3 2.2 .3 2.2 .3 2.2 .3 2.2 .3 2.2 .3 2.2; }
+.sk-new-year-keyboard .cord-edge { stroke: #1b1c1e; stroke-width: 9.2; stroke-dasharray: 1.7 .5; }
+.sk-new-year-keyboard .cord-core { stroke: #2c2d2f; stroke-width: 8.2; }
+.sk-new-year-keyboard .cord-upper, .sk-new-year-keyboard .cord-lower { stroke: #e4e5e5; stroke-width: 3.3; }
+.sk-new-year-keyboard .cord-upper { stroke-dasharray: var(--stretch) 38; }
+.sk-new-year-keyboard .cord-lower { stroke-dasharray: var(--stretch) 38; stroke-dashoffset: 25; }
+.sk-new-year-keyboard .cord-weave-upper, .sk-new-year-keyboard .cord-weave-lower { stroke: #a5a7a9; stroke-width: 1; stroke-dasharray: .9 1.5; opacity: .6; }
+.sk-new-year-keyboard .cord-weave-lower { stroke-dashoffset: 1.2; }
+
+/* Clickable areas follow the keycaps, which overlap along the row */
+.sk-new-year-keyboard .key-button { width: 15.5%; height: 20.5%; border-radius: 22%; outline: none; }
+.sk-new-year-keyboard .key-button[data-key="0"] { left: 25.3%; top: 53.2%; }
+.sk-new-year-keyboard .key-button[data-key="1"] { left: 40.3%; top: 51.5%; }
+.sk-new-year-keyboard .key-button[data-key="2"] { left: 55%; top: 49.6%; }
+.sk-new-year-keyboard .key-button[data-key="3"] { left: 69.9%; top: 47.8%; }
+
+.sk-new-year-keyboard .focus-ring { fill: none; stroke: #2563eb; stroke-width: 3; stroke-linejoin: round; visibility: hidden; }
+.sk-new-year-keyboard:has(.key-button[data-key="0"]:focus-visible) .focus-ring:nth-child(1),
+.sk-new-year-keyboard:has(.key-button[data-key="1"]:focus-visible) .focus-ring:nth-child(2),
+.sk-new-year-keyboard:has(.key-button[data-key="2"]:focus-visible) .focus-ring:nth-child(3),
+.sk-new-year-keyboard:has(.key-button[data-key="3"]:focus-visible) .focus-ring:nth-child(4) { visibility: visible; }

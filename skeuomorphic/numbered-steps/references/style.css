@@ -1,0 +1,79 @@
+/* Satin grey buttons in round wells, joined by engraved grooves. Light comes from directly above.
+   --u is one pixel of the reference: a well is 55 units, a cap 39, a link 12. */
+.sk-numbered-steps {
+  --size: 256px;
+  --u: calc(min(var(--size), 100vw - 48px) / 256);
+}
+
+/* Well: cut into the page, so its tones step down from #f2f2f2. Its upper wall is in shade and
+   its floor turns towards the light, almost meeting the page colour at the bottom. */
+.sk-numbered-steps .step {
+  width: calc(55 * var(--u));
+  height: calc(55 * var(--u));
+  background: linear-gradient(#bcbcbc, #c4c4c4 16%, #d4d4d4 48%, #e2e2e2 76%, #ebebeb);
+  box-shadow:
+    inset 0 calc(.8 * var(--u)) calc(.9 * var(--u)) rgb(0 0 0 / .16),           /* shadow of the upper lip */
+    inset 0 calc(-.9 * var(--u)) calc(.7 * var(--u)) rgb(255 255 255 / .85),    /* lit lower lip */
+    0 calc(.7 * var(--u)) 0 #fff;                                               /* page edge catching light */
+}
+
+/* The wells are small, so the clickable area reaches past them, meeting halfway along each groove */
+.sk-numbered-steps .step::after { content: ""; position: absolute; inset: -8px calc(-6 * var(--u)); }
+
+.sk-numbered-steps .cap {
+  width: calc(39 * var(--u));
+  height: calc(39 * var(--u));
+  margin-top: calc(-2 * var(--u));
+  background: linear-gradient(#d0d0d0, #c4c4c4 28%, #bcbcbc 58%, #b3b3b3);
+  box-shadow:
+    inset 0 calc(.8 * var(--u)) calc(.6 * var(--u)) rgb(255 255 255 / .6),      /* lit top edge */
+    inset 0 calc(-.6 * var(--u)) calc(.8 * var(--u)) rgb(0 0 0 / .08),          /* edge turning under */
+    0 calc(1.4 * var(--u)) calc(.9 * var(--u)) rgb(38 38 38 / .5),              /* contact crescent */
+    0 calc(2.6 * var(--u)) calc(3.2 * var(--u)) rgb(38 38 38 / .26),            /* falls onto the well floor */
+    0 0 calc(1.6 * var(--u)) rgb(38 38 38 / .2);                                /* narrow gap at the sides */
+  transition: transform .22s cubic-bezier(.2, .8, .3, 1), box-shadow .22s cubic-bezier(.2, .8, .3, 1);
+}
+
+/* Pressed: the cap sinks towards the floor, so its shadow closes up */
+.sk-numbered-steps .step:active .cap {
+  transform: translateY(calc(1.5 * var(--u)));
+  box-shadow:
+    inset 0 calc(.5 * var(--u)) calc(.6 * var(--u)) rgb(255 255 255 / .25),
+    inset 0 calc(-.6 * var(--u)) calc(.8 * var(--u)) rgb(0 0 0 / .08),
+    0 calc(.4 * var(--u)) calc(.5 * var(--u)) rgb(38 38 38 / .6),
+    0 calc(.8 * var(--u)) calc(1.4 * var(--u)) rgb(38 38 38 / .3),
+    0 0 calc(1.6 * var(--u)) rgb(38 38 38 / .3);
+  transition-duration: .06s;
+}
+
+.sk-numbered-steps .digit {
+  color: #404040;
+  font: 700 calc(20.5 * var(--u)) / 1 "Myriad Pro", "Open Sans", "Noto Sans", system-ui, sans-serif;
+  text-shadow: 0 calc(.7 * var(--u)) 0 rgb(255 255 255 / .4); /* cut into the cap */
+}
+
+/* The same digit lit from behind, spilling a little light onto the cap. A lamp comes on faster than it fades. */
+.sk-numbered-steps .lit {
+  color: #fff;
+  background: radial-gradient(circle, rgb(255 255 255 / .3), transparent 62%);
+  text-shadow: 0 0 calc(1.2 * var(--u)) #fff, 0 0 calc(4.5 * var(--u)) rgb(255 255 255 / .75);
+  opacity: 0;
+  transition: opacity .32s ease-out;
+}
+.sk-numbered-steps input:checked + .cap .lit { opacity: 1; transition-duration: .12s; }
+.sk-numbered-steps .cap > .digit:first-child { transition: opacity .32s ease-out; }
+.sk-numbered-steps input:checked + .cap > .digit:first-child { opacity: 0; transition-duration: .12s; }
+
+/* Engraved groove: shaded upper edge, lit lower edge */
+.sk-numbered-steps .link {
+  width: calc(12 * var(--u));
+  height: calc(6 * var(--u));
+  background: linear-gradient(#b9b9b9 0 16%, #cfcfcf 26%, #dadada 82%, #fff 84%);
+}
+
+.sk-numbered-steps input { outline: none; }
+.sk-numbered-steps input:focus-visible { box-shadow: 0 0 0 calc(1.5 * var(--u)) #f2f2f2, 0 0 0 calc(2.6 * var(--u)) #404040; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sk-numbered-steps .step:active .cap { transform: none; }
+}

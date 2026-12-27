@@ -1,0 +1,69 @@
+/* Handheld LED display on a coiled cable. The screen is a canvas (screen.js); the rest is SVG (hardware.js).
+   Light comes from the upper right, so the side panel is brightest at its top. */
+.sk-smiley-display {
+  --size: 256px;
+
+  width: min(var(--size), calc(100vw - 48px));
+  aspect-ratio: 294 / 575;
+}
+
+.sk-smiley-display .cast { fill: #1c1d24; opacity: .2; }
+
+/* Rubber cable: the same path stroked from wide and dark to narrow and light */
+.sk-smiley-display :is(.tube-0, .tube-1, .tube-2, .tube-3, .tube-back, .tube-back-lit) { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.sk-smiley-display .tube-back { stroke: #1b1b1d; stroke-width: 10.4; }
+.sk-smiley-display .tube-back-lit { stroke: #2b2b2d; stroke-width: 6; }
+.sk-smiley-display .tube-0 { stroke: #1d1d1f; stroke-width: 11.4; }
+.sk-smiley-display .tube-1 { stroke: #343436; stroke-width: 9.4; filter: blur(.35px); }
+.sk-smiley-display .tube-2 { stroke: #474749; stroke-width: 4; filter: blur(.7px); }
+.sk-smiley-display .tube-3 { stroke: #a5a5a8; stroke-width: 1.1; filter: blur(.35px); }
+
+.sk-smiley-display .pins { fill: none; stroke: #b98d2f; stroke-width: .9; }
+.sk-smiley-display .pins-lower { stroke: #77777a; }
+.sk-smiley-display .seam { fill: none; stroke: #232324; stroke-width: .8; }
+.sk-smiley-display .kana { fill: none; stroke: #c9a94b; stroke-width: 1.35; stroke-linecap: round; stroke-linejoin: round; }
+.sk-smiley-display .hatch { fill: none; stroke: #8f8f92; stroke-width: .7; }
+.sk-smiley-display text { fill: #f2f2f2; font: 700 3.7px/1 system-ui, sans-serif; text-anchor: middle; }
+
+/* Gold controls. The push button sinks into the panel; the dial turns one notch. */
+.sk-smiley-display .control-face { fill: #4b4b4d; transition: fill .15s; }
+.sk-smiley-display .mark { fill: none; stroke-linecap: round; }
+.sk-smiley-display .mark-shade { stroke: #6b4710; stroke-width: 4; }
+.sk-smiley-display .mark-gold { stroke: #dba12b; stroke-width: 3.4; }
+.sk-smiley-display .mark-lit { stroke: #ffe08a; stroke-width: 1.1; }
+.sk-smiley-display .mark, .sk-smiley-display .control-mark { transition: transform .2s cubic-bezier(.3, 1.5, .5, 1), stroke .15s; }
+
+.sk-smiley-display:has(.bounce:active) .bounce-control .control-mark,
+.sk-smiley-display:has(.dial:active) .dial-control .control-mark { transform: translate(-2px, 0); transition-duration: .06s; }
+.sk-smiley-display:has(.bounce:active) .bounce-control .control-face,
+.sk-smiley-display:has(.dial:active) .dial-control .control-face { fill: #38383a; }
+
+.sk-smiley-display .dial-control .mark { transform-box: fill-box; transform-origin: center; transform: rotate(calc(var(--notch, 0) * 36deg)); }
+
+/* The push button is backlit while the smiley is loose */
+.sk-smiley-display:has(.bounce[aria-pressed="true"]):not([data-off]) .bounce-control .mark-gold { stroke: #ffd23f; }
+.sk-smiley-display:has(.bounce[aria-pressed="true"]):not([data-off]) .bounce-control .mark-lit { stroke: #fff7d6; }
+.sk-smiley-display:has(.bounce[aria-pressed="true"]):not([data-off]) .bounce-control .control-face { fill: #6b5a22; }
+
+/* Clickable areas are larger than the controls: side by side vertically, and reaching past the edge */
+.sk-smiley-display .control-button { left: 90.6%; width: 44px; height: 6.47%; transform: translate(-42%, -50%); }
+.sk-smiley-display .bounce { top: 34.87%; }
+.sk-smiley-display .dial { top: 41.35%; }
+
+/* Power lamp */
+.sk-smiley-display .lamp-hole { fill: #1a1a1b; }
+.sk-smiley-display .lamp-on { fill: #ff3d3d; transition: fill .12s; }
+.sk-smiley-display .lamp-glow { fill: #ff3d3d; opacity: .35; transition: opacity .12s; }
+.sk-smiley-display[data-off] .lamp-on { fill: #5a1f1f; transition-duration: .35s; }
+.sk-smiley-display[data-off] .lamp-glow { opacity: 0; transition-duration: .35s; }
+
+/* The lamp is tiny, so its clickable area is a 44px circle that reaches past the device's edge */
+.sk-smiley-display .power { left: 91%; top: 52.5%; transform: translate(-32%, -50%); }
+.sk-smiley-display button:disabled { cursor: default; }
+
+.sk-smiley-display button { outline: none; }
+.sk-smiley-display .focus path, .sk-smiley-display .focus ellipse { fill: none; stroke: #2f7bff; stroke-width: 2.5; stroke-linejoin: round; opacity: 0; }
+.sk-smiley-display .screen:focus-visible ~ .focus .screen-ring,
+.sk-smiley-display .bounce:focus-visible ~ .focus .bounce-ring,
+.sk-smiley-display .dial:focus-visible ~ .focus .dial-ring,
+.sk-smiley-display .power:focus-visible ~ .focus .power-ring { opacity: 1; }

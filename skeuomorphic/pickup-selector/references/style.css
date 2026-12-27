@@ -1,0 +1,88 @@
+.sk-pickup-selector {
+  --size: 256px;
+  --u: calc(var(--size) / 1896); /* one drawing unit */
+  --ink: #2f3634;
+  --lean: -1; /* -1 rhythm, 0 both, 1 treble; set from JavaScript */
+  width: var(--size);
+  aspect-ratio: 1896 / 1056;
+}
+
+.sk-pickup-selector .lettering { fill: none; stroke: var(--ink); stroke-width: 23; stroke-miterlimit: 2; }
+
+/* Turned parts: circles of radius --r, all on the same centre */
+.sk-pickup-selector :is(.nut-shadow, .groove, .rim, .face, .lip, .hole) {
+  left: calc((953 - var(--r)) * var(--u));
+  top: calc((528 - var(--r)) * var(--u));
+  width: calc(var(--r) * 2 * var(--u));
+  height: calc(var(--r) * 2 * var(--u));
+}
+
+.sk-pickup-selector .nut-shadow { --r: 482; filter: drop-shadow(0 calc(5 * var(--u)) calc(5 * var(--u)) rgb(6 8 12 / .7)); }
+
+/* Brushed brass: conic bands sampled around the reference, with faint turning marks over them */
+.sk-pickup-selector .nut {
+  background:
+    radial-gradient(closest-side, transparent 92%, rgb(255 246 214 / .3) 96%, rgb(255 246 214 / .12)),
+    linear-gradient(transparent 72%, rgb(66 44 18 / .22)),
+    repeating-radial-gradient(circle, rgb(255 255 255 / .035) 0 calc(4 * var(--u)), rgb(70 45 10 / .035) calc(7 * var(--u)) calc(10 * var(--u))),
+    conic-gradient(#decf9f, #b9a36f 12deg, #b7a069 28deg, #baa46b 48deg, #dbca97 60deg, #f5e7ba 72deg, #eee1b4 84deg,
+      #cab581 96deg, #bea670 108deg, #a98d5e 130deg, #aa8e63 144deg, #c6b086 156deg, #c8b289 168deg, #ab9168 180deg,
+      #93734a 194deg, #8f6e45 214deg, #a08053 230deg, #bb9f69 250deg, #d9c48e 270deg, #cdb981 288deg, #c0aa76 308deg,
+      #dccd9b 324deg, #fbeec1 336deg, #f8edc4 348deg, #decf9f);
+}
+
+.sk-pickup-selector .groove {
+  --r: 374;
+  background: linear-gradient(#5f5433, #6c5f3b 50%, #4b321f);
+  box-shadow: 0 0 calc(7 * var(--u)) calc(2 * var(--u)) rgb(60 40 14 / .6);
+}
+
+.sk-pickup-selector .rim {
+  --r: 357;
+  background: conic-gradient(#fffaf4, #ecdfb8 40deg, #efe2b4 70deg, #fdf1c9 90deg, #c4a97a 115deg, #a4875f 135deg, #ab8f68 180deg,
+    #cbb393 212deg, #c4a883 245deg, #e4d2a5 270deg, #ece0bb 300deg, #fffbea 330deg, #fffaf4);
+}
+
+.sk-pickup-selector .face {
+  --r: 326;
+  background:
+    repeating-radial-gradient(circle, rgb(255 255 255 / .035) 0 calc(4 * var(--u)), rgb(70 45 10 / .035) calc(7 * var(--u)) calc(10 * var(--u))),
+    conic-gradient(#d9c996, #bda671 12deg, #baa06b 30deg, #bca56f 48deg, #d6c591 60deg, #f0e5bb 72deg, #ebddb0 84deg,
+      #cbb684 96deg, #c0a975 110deg, #c0a872 132deg, #cab682 144deg, #e1d1a0 156deg, #e4d3a7 168deg, #c5af81 180deg,
+      #a3855a 194deg, #937148 214deg, #a18259 230deg, #b99e6b 250deg, #d8c48f 270deg, #cbb67f 290deg, #d1c08f 312deg,
+      #dac694 324deg, #f4e8b9 336deg, #f7eabc 348deg, #d9c996);
+  box-shadow: 0 0 calc(8 * var(--u)) rgb(112 84 40 / .55);
+}
+
+/* The hole's edge faces away from the light at the top and into it at the bottom */
+.sk-pickup-selector .lip { --r: 256; background: linear-gradient(#7d6f4c, #a8925f 40%, #d9c696 70%, #fbf1d6); }
+
+.sk-pickup-selector .hole {
+  --r: 241;
+  background: #0f0b05;
+  box-shadow: inset 0 calc(20 * var(--u)) calc(30 * var(--u)) #000;
+}
+.sk-pickup-selector .ball {
+  inset: 0;
+  /* the glint slides away from the lever as the ball turns in its socket; the edges sink into the dark */
+  background:
+    radial-gradient(circle calc(95 * var(--u)) at calc(50% - var(--lean) * 14%) 47%, #fff8dc, rgb(248 232 182 / .8) 18%, rgb(214 192 134 / .4) 50%, transparent),
+    radial-gradient(calc(80 * var(--u)) calc(52 * var(--u)) at calc(50% - var(--lean) * 2%) 76%, rgb(196 186 166 / .45), transparent),
+    radial-gradient(calc(205 * var(--u)) calc(212 * var(--u)) at calc(50% - var(--lean) * 4%) 52%, #b8a678, #a08d5e 34%, #78683f 56%, #41331c 76%, rgb(22 15 6 / .7) 92%, transparent);
+}
+
+.sk-pickup-selector .page-shadow { fill: #5d594d; opacity: .18; }
+.sk-pickup-selector .metal-shadow { fill: #3d2408; opacity: .5; }
+
+.sk-pickup-selector .control { outline: none; }
+.sk-pickup-selector .control:focus-visible::after {
+  content: "";
+  position: absolute;
+  left: calc(953 * var(--u));
+  top: 50%;
+  width: calc(1130 * var(--u));
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  border-radius: 50%;
+  outline: 2px solid #1f1f1f;
+}

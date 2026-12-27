@@ -1,0 +1,68 @@
+/* Satin rocker switch in shades of the page colour, set into the page. Light comes from above, centred. */
+.sk-rocker-switch {
+  --size: 256px; /* width of the recess */
+
+  width: min(var(--size), calc(100vw - 48px));
+  aspect-ratio: 274 / 119;
+}
+
+/* Recess: cut into the page, so its tones step down from #f2f2f2. Shaded under its upper lip,
+   almost the page colour at the bottom, with a white lower lip. */
+.sk-rocker-switch .lip { fill: #fff; }
+.sk-rocker-switch .well { fill: url(#sk-rocker-well); }
+.sk-rocker-switch .well-0 { stop-color: #b2b2b4; }
+.sk-rocker-switch .well-1 { stop-color: #cacacc; }
+.sk-rocker-switch .well-2 { stop-color: #dcdcdd; }
+.sk-rocker-switch .well-3 { stop-color: #ebebeb; }
+
+/* Shadows: wide and soft, then a darker one close under the cap, then the cap's own unlit front wall */
+.sk-rocker-switch .cast { fill: #1c1d24; fill-opacity: .3; }
+.sk-rocker-switch .contact { fill: #1c1d24; fill-opacity: .42; }
+.sk-rocker-switch .skirt { fill: #96979c; }
+
+/* Black gap around the cap. It disappears where the ridge rises clear of the recess. */
+.sk-rocker-switch .gap { fill: none; stroke: url(#sk-rocker-gap); stroke-width: 3.4; }
+.sk-rocker-switch .gap-0 { stop-color: #8f9095; stop-opacity: 0; }
+.sk-rocker-switch .gap-1 { stop-color: #8f9095; }
+
+/* Convex shoulder: catches light at the top and turns away from it quickly */
+.sk-rocker-switch .body { fill: url(#sk-rocker-body); }
+.sk-rocker-switch .body-0 { stop-color: #ffffff; }
+.sk-rocker-switch .body-1 { stop-color: #f7f7f8; }
+.sk-rocker-switch .body-2 { stop-color: #ececed; }
+.sk-rocker-switch .body-3 { stop-color: #dfdfe1; }
+.sk-rocker-switch .body-4 { stop-color: #d0d0d2; }
+.sk-rocker-switch .body-5 { stop-color: #cdcdcf; }
+
+/* Concave dish: the reverse, dark at the top and brightest at its lower lip */
+.sk-rocker-switch .dish-0 { stop-color: #c8c8ca; }
+.sk-rocker-switch .dish-1 { stop-color: #cfcfd1; }
+.sk-rocker-switch .dish-2 { stop-color: #dadadc; }
+.sk-rocker-switch .dish-3 { stop-color: #e2e2e4; }
+.sk-rocker-switch .dish-4 { stop-color: #ebebec; }
+.sk-rocker-switch .dish-5 { stop-color: #f8f8f9; }
+.sk-rocker-switch .bounce-0 { stop-color: #ffffff; stop-opacity: .5; }
+.sk-rocker-switch .bounce-1 { stop-color: #ffffff; stop-opacity: 0; }
+
+/* Edge light along the top, and the lower edge rolling into the gap */
+.sk-rocker-switch .rim { fill: none; stroke: url(#sk-rocker-rim); stroke-width: 2; }
+.sk-rocker-switch .rim-0 { stop-color: #ffffff; }
+.sk-rocker-switch .rim-1 { stop-color: #ffffff; }
+.sk-rocker-switch .rim-2 { stop-color: #ffffff; stop-opacity: 0; }
+.sk-rocker-switch .under { fill: none; stroke: url(#sk-rocker-under); stroke-width: 7; }
+.sk-rocker-switch .under-0 { stop-color: #77787e; stop-opacity: 0; }
+.sk-rocker-switch .under-1 { stop-color: #77787e; stop-opacity: .45; }
+
+/* Pinhole lamp. The dark rim is what makes a white lamp visible on a pale switch. */
+.sk-rocker-switch .led-hole { fill: #4b4f59; }
+.sk-rocker-switch .led-glint { fill: #b9bbc1; }
+.sk-rocker-switch .led-lamp { fill: url(#sk-rocker-led); }
+.sk-rocker-switch .led-0 { stop-color: #ffffff; }
+.sk-rocker-switch .led-1 { stop-color: #d2e4ff; }
+.sk-rocker-switch .led-2 { stop-color: #6fa9ff; }
+/* Light spilling onto the dish around the lamp */
+.sk-rocker-switch .spill-0 { stop-color: #8dbbff; stop-opacity: .32; }
+.sk-rocker-switch .spill-1 { stop-color: #8dbbff; stop-opacity: 0; }
+
+.sk-rocker-switch button { outline: none; }
+.sk-rocker-switch button:focus-visible { box-shadow: 0 0 0 2px #f2f2f2, 0 0 0 4px #1b1d22; }
