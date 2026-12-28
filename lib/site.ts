@@ -13,6 +13,8 @@ export const SITE = {
   locale: "en_US",
   x: { handle: "@biggbloo", url: "https://x.com/biggbloo" },
   github: "https://github.com/sumukhj1219",
+  // TODO: replace with the real profile URL.
+  linkedin: "https://www.linkedin.com/",
   location: "India",
   keywords: [
     "Sumukh",

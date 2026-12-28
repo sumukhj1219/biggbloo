@@ -10,7 +10,7 @@ export default function Home() {
     <>
       <HomePage />
       {/* Home only. mt-auto sits on the wrapper: it is the body's flex child. */}
-      <Reveal index={7} className="mt-auto">
+      <Reveal index={6} className="mt-auto">
         <Footer />
       </Reveal>
     </>
