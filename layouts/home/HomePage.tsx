@@ -6,7 +6,6 @@ import CurrentMusic from "./CurrentMusic";
 import Reveal from "@/components/common/Reveal";
 import WorkContent from "../works/WorkContent";
 import MoodBoard from "../moods/MoodBoard";
-import FoosballGame from "@/components/foosball/FoosballGame";
 
 const HomePage = () => {
   return (
@@ -21,9 +20,6 @@ const HomePage = () => {
       </Reveal>
       <Reveal index={5}>
         <MoodBoard />
-      </Reveal>
-      <Reveal index={6}>
-        <FoosballGame />
       </Reveal>
     </Container>
   );
