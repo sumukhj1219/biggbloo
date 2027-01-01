@@ -5,10 +5,11 @@ import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { cn } from "@/lib/utils";
 import { amatic } from "@/lib/fonts";
 import { isMuted, setMuted } from "@/lib/sounds";
+import { usePageSplit } from "@/lib/usePageSplit";
 import SelectFrame from "@/components/ui/SelectFrame";
 import SceneLoader from "@/components/ui/SceneLoader";
 
@@ -23,7 +24,11 @@ const SKY = NOIR
   ? "bg-linear-to-b from-black via-neutral-900 to-neutral-800 brightness-[0.7] contrast-[2]"
   : "bg-linear-to-b from-sky-300 via-sky-100 to-white";
 
-const RockScene = dynamic(() => import("@/components/three/RockScene"), { ssr: false });
+const loadRockScene = () => import("@/components/three/RockScene");
+const RockScene = dynamic(loadRockScene, { ssr: false });
+
+// splitting: the page is sliding apart. open: the 3D view is up, loading or loaded.
+type Stage = "off" | "splitting" | "open";
 
 const links = [
   { label: "Home", href: "/" },
@@ -33,7 +38,8 @@ const links = [
 
 const Navbar = () => {
   const pathname = usePathname();
-  const [magic, setMagic] = useState(false);
+  const [stage, setStage] = useState<Stage>("off");
+  const { split, join } = usePageSplit(useReducedMotion() ?? false);
   const [closing, setClosing] = useState(false);
   // The loader stays up until the scene has downloaded and compiled; only then does the build animation play.
   const [loaded, setLoaded] = useState(false);
@@ -44,17 +50,33 @@ const Navbar = () => {
     setMuted(!muted);
     setMutedState(!muted);
   };
-  const finishClose = useCallback(() => {
+
+  const enter = () => {
+    if (stage !== "off") return;
+    setLoaded(false);
+    setProgress(0);
     setClosing(false);
-    setMagic(false);
-  }, []);
+    setStage("splitting");
+    // Starts downloading while the page slides apart. A failure here comes up again when the scene mounts.
+    loadRockScene().catch(() => {});
+    split().then(() => setStage("open"));
+  };
+  const leave = useCallback(() => {
+    setStage("off");
+    join();
+  }, [join]);
+  // An open scene takes itself down first; before that there is nothing to take down.
+  const close = useCallback(() => {
+    if (stage === "open" && loaded) setClosing(true);
+    else leave();
+  }, [stage, loaded, leave]);
 
   useEffect(() => {
-    if (!magic) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setClosing(true);
+    if (stage === "off") return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [magic]);
+  }, [stage, close]);
 
   return (
     <nav aria-label="Main" className="mb-24 sm:mb-30">
@@ -86,26 +108,25 @@ const Navbar = () => {
         </ul>
         <motion.button
           type="button"
-          onClick={() => {
-            setLoaded(false);
-            setProgress(0);
-            setMagic(true);
-          }}
-          aria-pressed={magic}
+          onClick={enter}
+          aria-haspopup="dialog"
+          aria-expanded={stage !== "off"}
           initial="rest"
           animate="rest"
           whileHover="hover"
           className="press relative block cursor-pointer px-2 py-1 text-sm text-muted-foreground/60 hover:text-foreground sm:text-base"
         >
           <SelectFrame />
-          Magic
+          Enter 3D
         </motion.button>
       </div>
       {typeof document !== "undefined" &&
         createPortal(
           <AnimatePresence>
-            {magic && (
+            {stage === "open" && (
               <motion.div
+                role="dialog"
+                aria-label="3D view"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
@@ -114,27 +135,37 @@ const Navbar = () => {
               >
                 <RockScene
                   closing={closing}
-                  onClosed={finishClose}
+                  onClosed={leave}
                   ready={loaded}
                   onLoaded={onLoaded}
                   onProgress={setProgress}
                   noir={NOIR}
                 />
-                <AnimatePresence>
-                  {!loaded && !closing && <SceneLoader key="loader" progress={progress} />}
+                <AnimatePresence custom={loaded}>
+                  {!loaded && !closing && (
+                    <SceneLoader
+                      key="loader"
+                      progress={progress}
+                      className={NOIR ? "text-white" : "text-neutral-700"}
+                    />
+                  )}
                 </AnimatePresence>
                 <div
                   className={cn(
                     amatic.className,
                     "pointer-events-none absolute inset-x-0 top-0 mx-auto flex max-w-5xl flex-col items-end px-4 pt-4 text-2xl sm:px-6 sm:pt-6 sm:text-3xl",
+                    // The noir filter crushes dark and mid greys to black, so these have to start near white.
+                    NOIR
+                      ? "text-white/85 [&>button:hover]:text-white"
+                      : "text-muted-foreground [&>button:hover]:text-foreground",
                   )}
                 >
                   <button
                     type="button"
-                    onClick={() => setClosing(true)}
+                    onClick={close}
                     disabled={closing}
                     aria-label="Close 3D view"
-                    className="press pointer-events-auto cursor-pointer px-2 py-1 text-muted-foreground hover:text-foreground"
+                    className="press pointer-events-auto cursor-pointer px-2 py-1"
                   >
                     Close
                   </button>
@@ -144,7 +175,7 @@ const Navbar = () => {
                     aria-pressed={!muted}
                     aria-label={muted ? "Turn sound on" : "Turn sound off"}
                     className={cn(
-                      "press pointer-events-auto cursor-pointer px-2 py-1 text-muted-foreground hover:text-foreground",
+                      "press pointer-events-auto cursor-pointer px-2 py-1",
                       muted && "line-through decoration-2",
                     )}
                   >

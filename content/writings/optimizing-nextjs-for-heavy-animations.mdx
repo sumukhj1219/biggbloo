@@ -4,7 +4,7 @@ export const metadata = {
   date: "2026-10-25",
 };
 
-This site is not light. There's a 3D scene built with Three.js behind the **Magic** button, a profile card that dissolves in from pixel static, a coin that pops out of a word, smooth scrolling everywhere, and a reading mode that masks the page around whatever you select. It still loads fast and stays at a steady frame rate on a mid-range laptop.
+This site is not light. There's a 3D scene built with Three.js behind the **Enter 3D** button, a profile card that dissolves in from pixel static, a coin that pops out of a word, smooth scrolling everywhere, and a reading mode that masks the page around whatever you select. It still loads fast and stays at a steady frame rate on a mid-range laptop.
 
 None of that comes from one clever trick. It comes from a handful of rules I now apply to every animation before it ships. Here they are, with the real code from this site.
 
@@ -22,7 +22,7 @@ const RockScene = dynamic(() => import("@/components/three/RockScene"), {
 });
 ```
 
-`next/dynamic` splits the scene into its own chunk, and `ssr: false` skips rendering it on the server, which a WebGL canvas can't do anyway. The home page never downloads any of it. The chunk is fetched the first time **Magic** is clicked.
+`next/dynamic` splits the scene into its own chunk, and `ssr: false` skips rendering it on the server, which a WebGL canvas can't do anyway. The home page never downloads any of it. The chunk is fetched the first time **Enter 3D** is clicked.
 
 Do this for anything heavy that sits behind an interaction: 3D, physics engines, video players, big chart libraries. If it isn't visible on load, it shouldn't be in the first bundle.
 
